@@ -1,0 +1,80 @@
+import type { Job } from "./types";
+import { Pen } from "./Pen";
+
+const day = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", year: "numeric" });
+export const formatDate = (iso: string | null) => {
+  if (!iso) return null;
+  // Date-only strings parse as UTC midnight, which can show the previous day.
+  const d = new Date(iso.length === 10 ? `${iso}T00:00` : iso);
+  return Number.isNaN(+d) ? null : day.format(d);
+};
+const known = (v: string | null) => (v && !/^(not specified|unknown)$/i.test(v) ? v : null);
+/** "Remote, Spain, Italy, France and 12 more". Remote jobs store every country they accept. */
+function place(j: Job) {
+  const where = known(j.location);
+  if (!j.is_remote || !where || /remote/i.test(where)) return where ?? (j.is_remote ? "Remote" : null);
+  const all = where.split(", ");
+  return `Remote, ${all.length > 4 ? `${all.slice(0, 3).join(", ")} and ${all.length - 3} more` : where}`.replace("Anywhere", "anywhere");
+}
+export const jobFacts = (j: Job) => [place(j), known(j.seniority), known(j.job_type)].filter((v): v is string => !!v);
+export const companyOf = (j: Job) => known(j.company) ?? "Company not listed";
+
+/** With one or two known skills, even 100% says little. */
+export const isThin = (j: Job) => j.required_skills.length < 3;
+
+/** Strong matches (80 and up, on three skills or more) get circled. */
+export function Score({ job, large = false }: { job: Job; large?: boolean }) {
+  if (!job.required_skills.length)
+    return <span className={`score score-none ${large ? "score-lg" : ""}`}><span aria-hidden="true">–</span><span className="sr-only">Not scored</span></span>;
+  return (
+    <span className={`score ${large ? "score-lg" : ""}`}>
+      <span className="score-n">
+        {job.match_score_int}
+        {job.match_score_int >= 80 && !isThin(job) && <Pen key={job.id} kind="circle" seed={job.id} delay={200} />}
+      </span>
+      <span className="score-pc">%</span>
+    </span>
+  );
+}
+
+function Skills({ job }: { job: Job }) {
+  if (!job.required_skills.length) return <p className="row-skills muted">No required skills found in this posting, so it has no score.</p>;
+  const gaps = job.skills_missing.slice(0, 6);
+  return (
+    <p className="row-skills">
+      <span className="row-have">
+        <b>Have</b> {job.skills_matched.length ? job.skills_matched.join(", ") : "none yet"}
+      </span>
+      {gaps.length > 0 && (
+        <span className="row-gap">
+          <b>Missing</b>{" "}
+          {gaps.map((s, i) => (
+            <span key={s}>{i > 0 && ", "}<s className="struck">{s}</s></span>
+          ))}
+          {job.skills_missing.length > gaps.length && ` and ${job.skills_missing.length - gaps.length} more`}
+        </span>
+      )}
+      {isThin(job) && <span className="muted">Few skills found in this posting, so treat the score as a rough guide.</span>}
+    </p>
+  );
+}
+
+export function JobRow({ job, onOpen }: { job: Job; onOpen?: () => void }) {
+  const date = formatDate(job.posted_date);
+  return (
+    <article className="job-row">
+      <Score job={job} />
+      <div className="row-main">
+        <h3 className="row-title">
+          {onOpen ? <button type="button" onClick={onOpen}>{job.title}</button> : job.title}
+        </h3>
+        <p className="row-meta">
+          <strong>{companyOf(job)}</strong>
+          {jobFacts(job).map((f) => <span key={f}>{f}</span>)}
+        </p>
+        <Skills job={job} />
+      </div>
+      {date && <time className="row-date" dateTime={job.posted_date!}>{date}</time>}
+    </article>
+  );
+}

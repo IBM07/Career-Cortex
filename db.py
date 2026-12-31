@@ -1,0 +1,79 @@
+"""Job storage: one SQLite file, created on first use."""
+import json
+import sqlite3
+import threading
+from contextlib import contextmanager
+
+import config
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS jobs (
+    id INTEGER PRIMARY KEY,
+    url TEXT NOT NULL UNIQUE,
+    title TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    company TEXT,
+    location TEXT,
+    is_remote INTEGER NOT NULL DEFAULT 0,
+    job_type TEXT,
+    seniority TEXT,
+    required_skills TEXT NOT NULL DEFAULT '[]',
+    read_by TEXT CHECK (read_by IN ('keywords', 'ollama')),
+    source TEXT NOT NULL,
+    posted_at TEXT,
+    collected_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+);
+"""
+FIELDS = ("url", "title", "description", "company", "location", "is_remote", "job_type", "seniority",
+          "required_skills", "read_by", "source", "posted_at")
+
+
+_setup = threading.Lock()
+
+
+def _create():
+    """Create the file and table. One thread at a time: switching to WAL fails if two connections try at once."""
+    with _setup:
+        if config.DB_PATH.exists() and config.DB_PATH.stat().st_size:
+            return
+        config.DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(config.DB_PATH, timeout=15)
+        try:
+            # WAL lets the app read while a search is writing. The file remembers it.
+            conn.execute("PRAGMA journal_mode = WAL")
+            conn.executescript(SCHEMA)
+        finally:
+            conn.close()
+
+
+@contextmanager
+def connect():
+    """A connection that commits on success, rolls back on error, and always closes."""
+    _create()
+    conn = sqlite3.connect(config.DB_PATH, timeout=15)
+    conn.row_factory = sqlite3.Row
+    try:
+        with conn:
+            yield conn
+    finally:
+        conn.close()
+
+
+def save_job(conn, job):
+    """Insert a job. Returns False if it is already stored.
+
+    Employers often post one job once per country. Those become one row that lists every place.
+    """
+    twin = job.get("company") and job.get("is_remote") and conn.execute(
+        "SELECT id, location FROM jobs WHERE url <> ? AND source = ? AND is_remote = 1 AND lower(title) = lower(?) AND lower(company) = lower(?)",
+        (job["url"], job["source"], job["title"], job["company"])).fetchone()
+    if twin:
+        places = dict.fromkeys(filter(None, f"{twin['location'] or ''}, {job.get('location') or ''}".split(", ")))
+        conn.execute("UPDATE jobs SET location = ? WHERE id = ?", (", ".join(places) or None, twin["id"]))
+        return False
+    row = {**dict.fromkeys(FIELDS), "description": "", "is_remote": False, "required_skills": [], **job}
+    row["is_remote"] = int(bool(row["is_remote"]))
+    row["required_skills"] = json.dumps(row["required_skills"], ensure_ascii=False)
+    names = ", ".join(FIELDS)
+    marks = ", ".join(f":{f}" for f in FIELDS)
+    return conn.execute(f"INSERT INTO jobs ({names}) VALUES ({marks}) ON CONFLICT (url) DO NOTHING", row).rowcount == 1

@@ -1,0 +1,3 @@
+# Only for yc_scraper.py and wellfound_scraper.py, which also need Chrome.
+-r requirements.txt
+selenium

@@ -1,0 +1,195 @@
+import io
+import json
+import threading
+
+import pytest
+
+import api
+import config
+import db
+import extractor
+import job_search
+
+JOBS = [
+    dict(url="https://x.test/1", title="Backend Engineer", company="Acme", location="Spain, Italy", is_remote=True, job_type="Full-time",
+         required_skills=["Python", "Go", "SQL"], posted_at="2026-01-02T00:00:00Z", description="Text"),
+    dict(url="https://x.test/2", title="100% Remote_Dev", company="Beta", location="Leeds, UK", required_skills=["Python"], job_type="Contract",
+         posted_at="2026-01-03T00:00:00Z"),
+    dict(url="https://x.test/3", title="Chef", company=None, required_skills=[]),
+]
+
+
+@pytest.fixture
+def client():
+    with db.connect() as conn:
+        for job in JOBS:
+            db.save_job(conn, {**job, "source": "Test", "read_by": "keywords"})
+    return api.app.test_client()
+
+
+def listed(client, query=""):
+    return [j["id"] for j in client.get(f"/jobs?{query}").get_json()["jobs"]]
+
+
+def make_pdf(text):
+    """Smallest PDF with one line of text and a correct xref table."""
+    stream = f"BT /F1 12 Tf 20 700 Td ({text}) Tj ET".encode()
+    objs = [b"<</Type/Catalog/Pages 2 0 R>>", b"<</Type/Pages/Kids[3 0 R]/Count 1>>",
+            b"<</Type/Page/Parent 2 0 R/MediaBox[0 0 612 792]/Contents 4 0 R/Resources<</Font<</F1 5 0 R>>>>>>",
+            b"<</Length %d>>stream\n%s\nendstream" % (len(stream), stream), b"<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>"]
+    out, offsets = b"%PDF-1.4\n", []
+    for i, o in enumerate(objs, 1):
+        offsets.append(len(out))
+        out += b"%d 0 obj%s\nendobj\n" % (i, o)
+    xref = len(out)
+    out += b"xref\n0 6\n0000000000 65535 f \n" + b"".join(b"%010d 00000 n \n" % o for o in offsets)
+    return out + b"trailer<</Size 6/Root 1 0 R>>\nstartxref\n%d\n%%%%EOF" % xref
+
+
+def upload(client, data):
+    return client.post("/resume/parse", data={"resume": (io.BytesIO(data), "cv.pdf")})
+
+
+LONG = "I build services with Python and Docker. " * 5
+
+
+def test_scores_and_order(client):
+    jobs = client.get("/jobs?skills=python, SQL").get_json()["jobs"]
+    assert [(j["id"], j["match_score_int"]) for j in jobs] == [(2, 100), (1, 66), (3, 0)]
+    assert jobs[1]["skills_matched"] == ["Python", "SQL"] and jobs[1]["skills_missing"] == ["Go"]
+
+
+def test_aliases_count_as_the_same_skill(client):
+    assert client.get("/jobs/1?skills=golang").get_json()["skills_matched"] == ["Go"]
+
+
+def test_filters(client):
+    assert listed(client, "search=ACME") == [1]
+    assert listed(client, "location=italy") == [1]
+    assert listed(client, "remote_only=true") == [1]
+    assert listed(client, "job_type=Contract") == [2]
+    assert listed(client, "skills=python&min_score=50") == [2]
+    # Wildcards in the search box are plain characters.
+    assert listed(client, "search=100%25") == [2] and listed(client, "search=%25Eng") == []
+
+
+def test_sorting(client):
+    assert listed(client, "sort=company") == [1, 2, 3]
+    assert listed(client, "sort=date")[1:] == [2, 1]
+
+
+def test_paging(client):
+    page = client.get("/jobs?per_page=2&page=2").get_json()
+    assert len(page["jobs"]) == 1 and page["pagination"]["total_pages"] == 2 and not page["pagination"]["has_next"]
+    assert client.get("/jobs?page=x&per_page=0").status_code == 200
+
+
+def test_filter_options_split_places(client):
+    assert client.get("/filters/options").get_json() == {"locations": ["Italy", "Leeds", "Spain", "UK"], "job_types": ["Contract", "Full-time"]}
+
+
+def test_job_detail(client):
+    assert client.get("/jobs/1").get_json()["description"] == "Text"
+    assert client.get("/jobs/99").status_code == 404
+
+
+def test_health_and_database_failure(client, monkeypatch, tmp_path):
+    body = client.get("/health").get_json()
+    assert body["database"] == {"ok": True, "jobs": 3, "keyword_only": 3} and body["ollama"]["ok"] is False
+    monkeypatch.setattr(config, "DB_PATH", tmp_path)  # A folder can't be opened as a database.
+    assert client.get("/health").get_json()["database"]["ok"] is False
+    assert client.get("/jobs").get_json()["error"] == "database"
+
+
+def test_other_host_names_are_refused(client):
+    assert client.get("/jobs", headers={"Host": "evil.test"}).status_code == 400
+
+
+def test_resume_with_ollama(client, model):
+    model.answer = json.dumps({"skills": ["Python", "python", 3], "job_titles": ["Backend Engineer"]})
+    assert upload(client, make_pdf(LONG)).get_json() == {"skills": ["Python"], "job_titles": ["Backend Engineer"], "method": "ollama"}
+
+
+@pytest.mark.parametrize("answer", ["not json", "[]", '{"skills": null}', '{"skills": "Python"}', '{"skills": [], "job_titles": 5}'])
+def test_resume_falls_back_when_the_model_is_no_use(client, model, answer):
+    model.answer = answer
+    assert upload(client, make_pdf(LONG)).get_json() == {"skills": ["Python", "Docker"], "job_titles": [], "method": "keywords"}
+
+
+def test_bad_uploads(client):
+    assert client.post("/resume/parse").status_code == 400
+    assert upload(client, b"hello").status_code == 415
+    assert upload(client, b"%PDF-1.4 broken").status_code == 422
+    assert upload(client, make_pdf("Too short")).status_code == 422
+    assert upload(client, b"%PDF-" + b"0" * (11 * 1024 * 1024)).status_code == 413
+
+
+def feed(*jobs):
+    return lambda query, limit: iter(jobs)
+
+
+def broken(query, limit):
+    raise ConnectionError("down")
+    yield
+
+
+POSTING = dict(url="https://x.test/9", title="Dev", company="New", is_remote=True, location="Peru", description="We use Python and Docker.")
+
+
+def run_search(client, monkeypatch, sources, body):
+    monkeypatch.setattr(job_search, "SOURCES", sources)
+    monkeypatch.setattr(api, "search", job_search.JobSearch())
+    res = client.post("/search", json=body)
+    api.search.wait(5)
+    return res, client.get("/search").get_json()
+
+
+def test_search_without_ollama(client, monkeypatch):
+    res, state = run_search(client, monkeypatch, {"Good": feed(POSTING, POSTING), "Bad": broken}, {"query": " dev "})
+    assert res.status_code == 202
+    assert state["stage"] == "done" and (state["found"], state["added"]) == (2, 1) and state["failed_sources"] == ["Bad"]
+    assert client.get("/jobs/4?skills=python").get_json()["match_score_int"] == 50
+
+
+def test_search_fails_only_when_every_source_does(client, monkeypatch):
+    assert run_search(client, monkeypatch, {"Bad": broken}, {"query": "dev"})[1]["stage"] == "failed"
+
+
+def test_ollama_improves_jobs_but_keeps_source_details(client, monkeypatch, model):
+    model.answer = json.dumps({"company": "Wrong", "seniority": "Senior", "required_skills": ["Rust"]})
+    _, state = run_search(client, monkeypatch, {"Good": feed(POSTING)}, {"query": "dev"})
+    assert state["read"] == state["to_read"] == 4
+    job = client.get("/jobs/4").get_json()
+    assert (job["company"], job["seniority"], job["required_skills"]) == ("New", "Senior", ["Rust"])
+
+
+def test_a_useless_model_answer_changes_nothing(client, model):
+    for model.answer in ("", "null", '{"required_skills": null}'):
+        assert extractor.read_job(1) is False
+    assert client.get("/jobs/1").get_json()["required_skills"] == ["Python", "Go", "SQL"]
+
+
+def test_one_search_at_a_time_and_cancel(client, monkeypatch):
+    started, release = threading.Event(), threading.Event()
+
+    def slow(query, limit):
+        yield POSTING
+        started.set()
+        release.wait(5)
+        yield {**POSTING, "url": "https://x.test/10", "title": "Never saved"}
+    monkeypatch.setattr(job_search, "SOURCES", {"Slow": slow})
+    monkeypatch.setattr(api, "search", job_search.JobSearch())
+    client.post("/search", json={"query": "dev"})
+    assert started.wait(5)
+    assert client.post("/search", json={"query": "dev"}).status_code == 409
+    client.post("/search/cancel", json={})
+    release.set()
+    api.search.wait(5)
+    state = client.get("/search").get_json()
+    assert state["stage"] == "cancelled" and state["added"] == 1
+
+
+def test_search_needs_json_and_a_title(client):
+    assert client.post("/search", data={"query": "dev"}).status_code == 415
+    assert client.post("/search", json={"query": "  "}).status_code == 400
+    assert client.post("/search", json=[]).status_code == 400

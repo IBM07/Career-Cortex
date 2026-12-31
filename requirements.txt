@@ -1,27 +1,7 @@
-# Web Scraping
-selenium
-beautifulsoup4
-
-# Database
-mysql-connector-python
-
-# API Framework
-flask
-flask-cors
-
-# Frontend
-streamlit
-
-# AI/LLM
-ollama
-
-# Data Processing
-pandas
-plotly
-
-# PDF Processing
-PyPDF2
-
-# Utilities
+flask>=3.1
+python-dotenv
 requests
-click
+beautifulsoup4
+ollama
+httpx
+pypdf

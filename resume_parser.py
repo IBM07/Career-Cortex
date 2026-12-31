@@ -1,10 +1,16 @@
-import ollama
-import json
-import PyPDF2
+"""Reads a resume: PDF to text, then text to skills and likely job titles. Nothing is stored."""
+import logging
 
-# --- SKILL EXTRACTION PROMPT ---
-SKILL_EXTRACTION_PROMPT = """
-You are an expert resume analyzer. Extract ALL technical skills from the resume text provided.
+from pypdf import PdfReader
+from pypdf.errors import PyPdfError
+
+import llm
+from skills import unique_skills
+
+log = logging.getLogger(__name__)
+
+RESUME_PROMPT = """
+You are an expert resume analyzer. Extract ALL technical skills from the resume text provided, and suggest job titles to search for.
 
 EXTRACTION RULES:
 1. Focus on technical skills: programming languages, frameworks, tools, platforms, databases, cloud services, methodologies
@@ -12,206 +18,31 @@ EXTRACTION RULES:
 3. Include both hard skills and technologies
 4. Exclude soft skills (communication, leadership, etc.)
 5. Return only unique skills
+6. Suggest 1 to 3 short, common job titles this person is qualified for now, best fit first (e.g., "Backend Engineer")
 
 OUTPUT FORMAT (JSON only, no explanations):
 {
-    "skills": ["skill1", "skill2", "skill3"]
+    "skills": ["skill1", "skill2", "skill3"],
+    "job_titles": ["title1", "title2"]
 }
-
-EXAMPLES OF VALID SKILLS:
-- Languages: Python, Java, JavaScript, TypeScript, C++, Go, Rust
-- Frameworks: React, Django, Flask, FastAPI, Node.js, Spring Boot
-- Databases: PostgreSQL, MySQL, MongoDB, Redis, Cassandra
-- Cloud: AWS, GCP, Azure, EC2, Lambda, S3, Kubernetes
-- Tools: Docker, Git, Jenkins, Terraform, Ansible
-- Concepts: REST APIs, GraphQL, Microservices, CI/CD, Machine Learning
-
-Return ONLY the JSON object with the skills array.
 """
 
+
 def extract_text_from_pdf(pdf_file):
-    """
-    Extract text content from uploaded PDF file
-    
-    Args:
-        pdf_file: File object from Streamlit file_uploader
-        
-    Returns:
-        str: Extracted text content or empty string on failure
-    """
+    """The PDF's text, or an empty string if it can't be read."""
     try:
-        pdf_reader = PyPDF2.PdfReader(pdf_file)
-        text = ""
-        for page in pdf_reader.pages:
-            page_text = page.extract_text()
-            if page_text:
-                text += page_text + "\n"
-        return text.strip()
-    except Exception as e:
-        print(f"PDF extraction error: {e}")
+        return "\n".join(page.extract_text() or "" for page in PdfReader(pdf_file).pages).strip()
+    except (PyPdfError, ValueError, KeyError, TypeError, AttributeError, OSError) as err:
+        log.warning("Could not read PDF: %s", err)
         return ""
 
-def extract_skills_with_ollama(resume_text, model='qwen2.5:14b'):
-    """
-    Use Ollama LLM to extract skills from resume text
-    
-    Args:
-        resume_text (str): Full text content of the resume
-        model (str): Ollama model to use for extraction
-        
-    Returns:
-        list: List of extracted skills or empty list on failure
-    """
-    if not resume_text or len(resume_text.strip()) < 50:
-        return []
-    
-    try:
-        # Test Ollama connection
-        ollama.list()
-        
-        # Call Ollama with the extraction prompt
-        response = ollama.chat(
-            model=model,
-            messages=[
-                {'role': 'system', 'content': SKILL_EXTRACTION_PROMPT},
-                {'role': 'user', 'content': resume_text}
-            ],
-            options={'temperature': 0.0},
-            format='json'
-        )
-        
-        # Parse the JSON response
-        json_response = response['message']['content']
-        data = json.loads(json_response)
-        
-        # Extract and clean skills list
-        skills = data.get('skills', [])
-        
-        # Remove duplicates and clean whitespace
-        unique_skills = []
-        seen = set()
-        for skill in skills:
-            skill_clean = skill.strip()
-            skill_lower = skill_clean.lower()
-            if skill_lower and skill_lower not in seen:
-                seen.add(skill_lower)
-                unique_skills.append(skill_clean)
-        
-        return unique_skills
-        
-    except Exception as e:
-        print(f"Ollama extraction error: {e}")
-        return []
 
-def extract_skills_fallback(resume_text):
-    """
-    Fallback method using keyword matching if Ollama fails
-    
-    Args:
-        resume_text (str): Full text content of the resume
-        
-    Returns:
-        list: List of matched skills
-    """
-    common_tech = [
-        # Core Languages
-        "python", "java", "c++", "go", "golang", "rust", "javascript", "typescript", 
-        "node.js", "c#", "ruby", "php", "swift", "kotlin", "scala",
-        
-        # Data Structures & Algorithms
-        "data structures", "algorithms", "big o", "dynamic programming",
-        
-        # Backend Frameworks
-        "django", "flask", "fastapi", "spring boot", "express.js", "nest.js",
-        
-        # Frontend
-        "react", "vue", "angular", "svelte", "next.js", "nuxt.js",
-        
-        # API Standards
-        "rest api", "graphql", "grpc", "websockets",
-        
-        # Databases
-        "postgresql", "mysql", "mongodb", "redis", "cassandra", "dynamodb", 
-        "elasticsearch", "neo4j", "sqlite",
-        
-        # Cloud Platforms
-        "aws", "gcp", "azure", "ec2", "lambda", "s3", "kubernetes", "docker",
-        
-        # DevOps & Tools
-        "git", "jenkins", "gitlab ci", "github actions", "terraform", "ansible",
-        
-        # Testing
-        "pytest", "jest", "selenium", "cypress", "postman",
-        
-        # AI/ML
-        "machine learning", "deep learning", "tensorflow", "pytorch", "scikit-learn",
-        "nlp", "computer vision", "langchain", "huggingface",
-        
-        # Data Engineering
-        "kafka", "airflow", "spark", "hadoop", "etl",
-        
-        # Others
-        "linux", "bash", "agile", "scrum", "oauth", "jwt", "microservices"
-    ]
-    
-    resume_lower = resume_text.lower()
-    found_skills = []
-    
-    for skill in common_tech:
-        if skill in resume_lower:
-            # Capitalize first letter of each word
-            found_skills.append(skill.title())
-    
-    # Remove duplicates while preserving order
-    unique_skills = []
-    seen = set()
-    for skill in found_skills:
-        if skill.lower() not in seen:
-            seen.add(skill.lower())
-            unique_skills.append(skill)
-    
-    return unique_skills
-
-def parse_resume(pdf_file, use_ollama=True, ollama_model='qwen2.5:14b'):
-    """
-    Main function to parse resume and extract skills
-    
-    Args:
-        pdf_file: File object from Streamlit file_uploader
-        use_ollama (bool): Whether to attempt Ollama extraction
-        ollama_model (str): Ollama model to use
-        
-    Returns:
-        tuple: (success: bool, skills: list, message: str)
-    """
-    # Extract text from PDF
-    resume_text = extract_text_from_pdf(pdf_file)
-    
-    if not resume_text:
-        return False, [], "Failed to extract text from PDF"
-    
-    if len(resume_text) < 100:
-        return False, [], "Resume text too short - please upload a complete resume"
-    
-    skills = []
-    
-    # Try Ollama first if enabled
-    if use_ollama:
-        skills = extract_skills_with_ollama(resume_text, ollama_model)
-        
-        if skills:
-            return True, skills, f"✅ Extracted {len(skills)} skills using AI"
-        else:
-            # Fallback to keyword matching
-            skills = extract_skills_fallback(resume_text)
-            if skills:
-                return True, skills, f"⚠️ Ollama unavailable - extracted {len(skills)} skills using fallback method"
-            else:
-                return False, [], "❌ Ollama unavailable and no skills found in fallback"
-    else:
-        # Direct fallback mode
-        skills = extract_skills_fallback(resume_text)
-        if skills:
-            return True, skills, f"Extracted {len(skills)} skills"
-        else:
-            return False, [], "No technical skills found in resume"
+def read_resume_with_ollama(text):
+    """{"skills": [...], "job_titles": [...]}, or None if Ollama can't answer."""
+    data = llm.ask(RESUME_PROMPT, text) if all(llm.status()) else None
+    if not data:
+        return None
+    skills = unique_skills(data.get("skills"))
+    titles = data.get("job_titles")
+    titles = [t.strip() for t in titles if isinstance(t, str) and t.strip()] if isinstance(titles, list) else []
+    return {"skills": skills, "job_titles": titles[:3]} if skills else None

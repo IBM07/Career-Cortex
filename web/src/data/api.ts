@@ -1,0 +1,47 @@
+import { SourceError, type JobSource } from "../shared/types";
+
+async function request<T>(url: string, init?: RequestInit): Promise<T> {
+  let res: Response;
+  try {
+    // no-store: browsers queue identical cacheable requests one behind another.
+    res = await fetch(url, { cache: "no-store", ...init });
+  } catch (e) {
+    if (e instanceof DOMException && e.name === "AbortError") throw e;
+    throw new SourceError("offline", "The Career Cortex server isn't answering.");
+  }
+  const body = await res.json().catch(() => null);
+  if (!res.ok || !body) {
+    // The dev proxy answers 500 with no JSON when Flask is down.
+    const code = body?.error ?? (body ? "server" : "offline");
+    throw new SourceError(code, body?.message ?? "The Career Cortex server isn't answering.");
+  }
+  return body as T;
+}
+
+const post = <T,>(url: string, body: object) =>
+  request<T>(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+
+export const apiSource: JobSource = {
+  search(q, signal) {
+    const p = new URLSearchParams({ sort: q.sort, page: String(q.page), per_page: "20" });
+    if (q.skills.length) p.set("skills", q.skills.join(","));
+    if (q.search) p.set("search", q.search);
+    if (q.location) p.set("location", q.location);
+    if (q.jobType) p.set("job_type", q.jobType);
+    if (q.remoteOnly) p.set("remote_only", "true");
+    if (q.minScore) p.set("min_score", String(q.minScore));
+    return request(`/jobs?${p}`, { signal });
+  },
+  job: (id, skills, signal) =>
+    request(`/jobs/${id}?${new URLSearchParams({ skills: skills.join(",") })}`, { signal }),
+  options: (signal) => request("/filters/options", { signal }),
+  health: (signal) => request("/health", { signal }),
+  searchStatus: () => request("/search"),
+  startSearch: (query) => post("/search", query === null ? { read_only: true } : { query }),
+  cancelSearch: () => post("/search/cancel", {}),
+  parseResume(file, signal) {
+    const body = new FormData();
+    body.set("resume", file);
+    return request("/resume/parse", { method: "POST", body, signal });
+  },
+};

@@ -1,293 +1,193 @@
-from flask import Flask, request, jsonify
-from flask_cors import CORS
-import mysql.connector
+"""The Career Cortex server: the web app and its JSON API, on this computer only."""
 import json
 import math
-import re
-from difflib import SequenceMatcher
-from datetime import datetime, timedelta, date
-import hashlib
-import functools
-import urllib.parse
+import sqlite3
 
-app = Flask(__name__)
-CORS(app)
+from flask import Flask, jsonify, request, send_from_directory
+from werkzeug.exceptions import RequestEntityTooLarge
 
-# Configuration
+import config
+import db
+import llm
+from job_search import Busy, JobSearch
+from resume_parser import extract_text_from_pdf, read_resume_with_ollama
+from skills import find_skills, score
+
 DEFAULT_PAGE_SIZE = 20
 MAX_PAGE_SIZE = 100
-CACHE_DURATION = 300 
 
-# Simple in-memory cache
-cache_store = {}
+app = Flask(__name__)
+app.config["MAX_CONTENT_LENGTH"] = 10 * 1024 * 1024 + 64 * 1024  # 10 MB resume plus form overhead
+# Refuse other host names, so a website can't reach this server by pointing its own domain at 127.0.0.1.
+app.config["TRUSTED_HOSTS"] = ["127.0.0.1", "localhost"]
+search = JobSearch()
 
-class DateTimeEncoder(json.JSONEncoder):
-    def default(self, obj):
-        if isinstance(obj, (datetime, date)):
-            return obj.isoformat()
-        return super(DateTimeEncoder, self).default(obj)
 
-app.json_encoder = DateTimeEncoder
+def error_response(code, message, status):
+    return jsonify({"error": code, "message": message}), status
 
-def get_db_connection():
-    return mysql.connector.connect(
-        host="127.0.0.1",
-        user="root",
-        password="Ibrahim@321", 
-        database="job_agent"
-    )
 
-def generate_cache_key(endpoint, filters):
-    key_data = f"{endpoint}:{json.dumps(filters, sort_keys=True, default=str)}"
-    return hashlib.md5(key_data.encode()).hexdigest()
+@app.errorhandler(sqlite3.Error)
+def handle_database_error(err):
+    app.logger.error("Database error: %s", err)
+    return error_response("database", "The job database couldn't be opened.", 503)
 
-def cache_response(timeout=CACHE_DURATION):
-    def decorator(func):
-        @functools.wraps(func)
-        def wrapper(*args, **kwargs):
-            filters = dict(request.args)
-            cache_key = generate_cache_key(request.endpoint, filters)
-            
-            if cache_key in cache_store:
-                cache_data, timestamp = cache_store[cache_key]
-                if datetime.now() - timestamp < timedelta(seconds=timeout):
-                    return jsonify(cache_data)
-            
-            result = func(*args, **kwargs)
-            if hasattr(result, 'status_code') and result.status_code == 200:
-                cache_store[cache_key] = (result.get_json(), datetime.now())
-            return result
-        return wrapper
-    return decorator
 
-def clear_cache_for_endpoint(endpoint):
-    keys_to_remove = [key for key in cache_store.keys() if key.startswith(endpoint)]
-    for key in keys_to_remove:
-        del cache_store[key]
+@app.errorhandler(RequestEntityTooLarge)
+def handle_too_large(_err):
+    return error_response("too_large", "That file is over 10 MB. Try a smaller export.", 413)
 
-def calculate_match_score(job_skills, user_skills):
-    if not job_skills or not user_skills:
-        return 0, []
-    
-    job_set = set(s.lower() for s in job_skills)
-    user_set = set(s.lower() for s in user_skills)
-    
-    if not job_set:
-        return 0, []
 
-    matches = job_set.intersection(user_set)
-    score = int((len(matches) / len(job_set)) * 100)
-    missing = list(job_set - user_set)
-    return score, missing
+@app.get("/")
+def frontend():
+    return send_from_directory(app.static_folder, "app/index.html", max_age=0)
 
-def serialize_date(dt):
-    if isinstance(dt, (datetime, date)):
-        return dt.isoformat()
-    return dt
 
-def build_search_query(filters, include_pagination=False):
-    # We fetch ALL jobs first to sort them in Python by Match Score
-    base_query = "SELECT * FROM job_openings WHERE 1=1"
-    
-    conditions = []
-    parameters = []
-    
-    if filters.get('search'):
-        search_term = filters['search']
-        conditions.append("""
-            (MATCH(job_title, raw_description, company, location_scraped) 
-            AGAINST (%s IN NATURAL LANGUAGE MODE) 
-            OR LOWER(job_title) LIKE LOWER(%s) 
-            OR LOWER(company) LIKE LOWER(%s))
-        """)
-        parameters.extend([search_term, f"%{search_term}%", f"%{search_term}%"])
-    
-    if filters.get('location'):
-        conditions.append("LOWER(location_scraped) LIKE LOWER(%s)")
-        parameters.append(f"%{filters['location']}%")
-    
-    if filters.get('remote_only') == 'true':
-        conditions.append("is_remote = 1")
-    
-    if filters.get('company'):
-        conditions.append("LOWER(company) LIKE LOWER(%s)")
-        parameters.append(f"%{filters['company']}%")
-    
-    if filters.get('job_type'):
-        conditions.append("job_type = %s")
-        parameters.append(filters['job_type'])
-    
-    if conditions:
-        base_query += " AND " + " AND ".join(conditions)
-    
-    # Only use SQL limit if we are NOT sorting by Match Score
-    # But for simplicity and correctness of Match Score sorting, we fetch all first.
-    return base_query, parameters
+def user_skills():
+    return [s.strip() for s in request.args.get("skills", "").split(",") if s.strip()]
 
-def enhance_search_results(jobs, search_term=None, user_skills=None):
-    if not jobs: return []
-    
-    enhanced_jobs = []
-    
-    for job in jobs:
-        relevance_score = 0
-        
-        # Text Relevance
-        if search_term:
-            search_lower = search_term.lower()
-            fields = [
-                (job.get('job_title', ''), 5.0),
-                (job.get('company', ''), 3.0),
-                (job.get('location_scraped', ''), 2.0),
-            ]
-            for field, weight in fields:
-                if field and search_lower in field.lower():
-                    relevance_score += weight * 10
-        
-        # Skill Match
-        skill_match_score = 0
-        missing_skills = []
-        
-        if user_skills:
-            try:
-                raw_skills = job.get('required_skills')
-                if raw_skills:
-                    if isinstance(raw_skills, str):
-                        job_skills_list = json.loads(raw_skills)
-                    else:
-                        job_skills_list = raw_skills
-                else:
-                    job_skills_list = []
-                
-                skill_match_score, missing_skills = calculate_match_score(job_skills_list, user_skills)
-            except:
-                job_skills_list = []
-        
-        total_score = relevance_score + (skill_match_score * 2)
-        
-        enhanced_jobs.append({
-            "id": job['id'],
-            "title": job['job_title'],
-            "company": job['company'],
-            "location": job['location_scraped'],
-            "is_remote": bool(job['is_remote']),
-            "job_type": job.get('job_type', 'Not specified'),
-            "match_score": f"{skill_match_score}%",
-            "match_score_int": skill_match_score,
-            "relevance_score": total_score,
-            "skills_missing": missing_skills,
-            "apply_url": job['job_url'],
-            "posted_date": serialize_date(job.get('created_at')),
-        })
-    
-    return enhanced_jobs
 
-@app.route("/jobs", methods=["GET"])
-# REMOVED @cache_response to ensure sorting always works live
-def search_jobs():
-    filters = {
-        'skills': request.args.get('skills'),
-        'location': request.args.get('location'),
-        'remote_only': request.args.get('remote_only'),
-        'company': request.args.get('company'),
-        'job_type': request.args.get('job_type'),
-        'search': request.args.get('search'),
-        'sort': request.args.get('sort', 'match_desc'),
-        'page': max(1, int(request.args.get('page', 1))),
-        'per_page': min(int(request.args.get('per_page', DEFAULT_PAGE_SIZE)), MAX_PAGE_SIZE),
-        'min_score': request.args.get('min_score', default=0, type=int)
+def present(job, skills):
+    required = json.loads(job["required_skills"])
+    value, matched, missing = score(required, skills)
+    return {
+        "id": job["id"], "title": job["title"], "company": job["company"], "location": job["location"],
+        "is_remote": bool(job["is_remote"]), "job_type": job["job_type"], "seniority": job["seniority"],
+        "match_score_int": value, "required_skills": required, "skills_matched": matched, "skills_missing": missing,
+        "apply_url": job["url"], "source": job["source"], "posted_date": job["posted_at"], "collected_date": job["collected_at"],
     }
-    
-    conn = get_db_connection()
-    cursor = conn.cursor(dictionary=True)
-    
-    # 1. Fetch ALL matching jobs
-    sql_query, query_params = build_search_query(filters)
-    cursor.execute(sql_query, query_params)
-    all_jobs = cursor.fetchall()
-    conn.close()
 
-    # 2. Score them all
-    user_skill_list = [s.strip().lower() for s in filters['skills'].split(',')] if filters['skills'] else []
-    enhanced_jobs = enhance_search_results(all_jobs, filters.get('search'), user_skill_list)
-    
-    # 3. Apply Min Score Filter
-    if filters['min_score'] > 0:
-        enhanced_jobs = [j for j in enhanced_jobs if j['match_score_int'] >= filters['min_score']]
-        
-    # 4. GLOBAL SORTING (Python Side)
-    sort_option = filters['sort']
-    
-    if sort_option == 'match_desc':
-        # Sort by Match Score (High -> Low), then Relevance
-        enhanced_jobs.sort(key=lambda x: (x['match_score_int'], x['relevance_score']), reverse=True)
-    elif sort_option == 'date':
-        enhanced_jobs.sort(key=lambda x: x['posted_date'], reverse=True)
-    elif sort_option == 'company':
-        enhanced_jobs.sort(key=lambda x: x['company'].lower())
-        
-    # 5. Pagination
-    total_count = len(enhanced_jobs)
-    total_pages = math.ceil(total_count / filters['per_page']) if total_count > 0 else 1
-    
-    start = (filters['page'] - 1) * filters['per_page']
-    end = start + filters['per_page']
-    paginated_jobs = enhanced_jobs[start:end]
 
-    # Build Links
-    base_url = request.base_url
-    q_params = request.args.copy()
-    
-    response = {
-        "pagination": {
-            "current_page": filters['page'],
-            "per_page": filters['per_page'],
-            "total_jobs": total_count,
-            "total_pages": total_pages,
-            "has_next": filters['page'] < total_pages,
-            "has_prev": filters['page'] > 1
-        },
-        "jobs": paginated_jobs
-    }
-    
-    return jsonify(response)
+def like(value):
+    escaped = value.replace("\\", "\\\\").replace("%", r"\%").replace("_", r"\_")
+    return f"%{escaped}%"
 
-# --- Other endpoints remain cached for performance ---
 
-@app.route("/cache/clear", methods=["POST"])
-def clear_cache():
-    cache_store.clear()
-    return jsonify({"message": "Cache cleared"})
+@app.get("/jobs")
+def list_jobs():
+    args = request.args
+    where, params = ["1 = 1"], []
+    if text := args.get("search"):
+        where.append(r"(title LIKE ? ESCAPE '\' OR company LIKE ? ESCAPE '\')")
+        params += [like(text)] * 2
+    if place := args.get("location"):
+        where.append(r"location LIKE ? ESCAPE '\'")
+        params.append(like(place))
+    if args.get("remote_only") == "true":
+        where.append("is_remote = 1")
+    if kind := args.get("job_type"):
+        where.append("job_type = ?")
+        params.append(kind)
+    with db.connect() as conn:
+        # Everything but the long description: scoring needs every row, and a page shows only a few.
+        rows = conn.execute(
+            f"""SELECT id, title, company, location, is_remote, job_type, seniority, required_skills, url, source, posted_at, collected_at
+                FROM jobs WHERE {' AND '.join(where)}""", params).fetchall()
 
-@app.route("/filters/options", methods=["GET"])
-@cache_response(timeout=1800)
-def get_filter_options():
-    conn = get_db_connection()
-    cursor = conn.cursor()
-    cursor.execute("SELECT DISTINCT company FROM job_openings WHERE company IS NOT NULL ORDER BY company")
-    companies = [r[0] for r in cursor.fetchall()]
-    cursor.execute("SELECT DISTINCT location_scraped FROM job_openings WHERE location_scraped IS NOT NULL ORDER BY location_scraped")
-    locations = [r[0] for r in cursor.fetchall()]
-    cursor.execute("SELECT DISTINCT job_type FROM job_openings WHERE job_type IS NOT NULL ORDER BY job_type")
-    types = [r[0] for r in cursor.fetchall()]
-    conn.close()
-    return jsonify({"companies": companies, "locations": locations, "job_types": types})
+    skills = user_skills()
+    jobs = [present(r, skills) for r in rows]
+    if (least := args.get("min_score", 0, type=int)) > 0:
+        jobs = [j for j in jobs if j["match_score_int"] >= least]
 
-@app.route("/jobs/stats", methods=["GET"])
-@cache_response(timeout=900)
-def get_job_stats():
-    conn = get_db_connection()
-    cursor = conn.cursor(dictionary=True)
-    cursor.execute("SELECT COUNT(*) as total FROM job_openings")
-    total = cursor.fetchone()['total']
-    cursor.execute("SELECT COUNT(*) as remote FROM job_openings WHERE is_remote = 1")
-    remote = cursor.fetchone()['remote']
-    conn.close()
-    return jsonify({"total_jobs": total, "remote_jobs": remote})
+    jobs.sort(key=lambda j: j["posted_date"] or j["collected_date"], reverse=True)
+    sort = args.get("sort", "match_desc")
+    if sort == "company":
+        jobs.sort(key=lambda j: (j["company"] or "\uffff").lower())
+    elif sort == "match_desc":
+        # Equal scores: more matched skills is stronger evidence than 1 of 1.
+        jobs.sort(key=lambda j: (j["match_score_int"], len(j["skills_matched"])), reverse=True)
 
-@app.route("/jobs/suggest", methods=["GET"])
-def get_search_suggestions():
-    return jsonify({"suggestions": []})
+    size = max(1, min(args.get("per_page", DEFAULT_PAGE_SIZE, type=int), MAX_PAGE_SIZE))
+    page = max(1, args.get("page", 1, type=int))
+    pages = max(1, math.ceil(len(jobs) / size))
+    return jsonify({
+        "jobs": jobs[(page - 1) * size: page * size],
+        "pagination": {"current_page": page, "per_page": size, "total_jobs": len(jobs), "total_pages": pages,
+                       "has_next": page < pages, "has_prev": page > 1},
+    })
+
+
+@app.get("/jobs/<int:job_id>")
+def get_job(job_id):
+    with db.connect() as conn:
+        job = conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
+    if not job:
+        return error_response("not_found", "That job is no longer in the database.", 404)
+    return jsonify({**present(job, user_skills()), "description": job["description"]})
+
+
+@app.get("/filters/options")
+def filter_options():
+    with db.connect() as conn:
+        def distinct(column):
+            return [r[0] for r in conn.execute(f"SELECT DISTINCT {column} FROM jobs WHERE {column} IS NOT NULL ORDER BY {column}")]
+        places = {p for text in distinct("location") for p in text.split(", ")}
+        return jsonify({"locations": sorted(places), "job_types": distinct("job_type")})
+
+
+@app.post("/resume/parse")
+def parse_resume():
+    """Skills and job titles from an uploaded PDF. Nothing is stored."""
+    upload = request.files.get("resume")
+    if not upload or not upload.filename:
+        return error_response("no_file", "Choose a PDF to upload.", 400)
+    if b"%PDF-" not in upload.stream.read(1024):
+        return error_response("not_pdf", "That isn't a PDF. Export your resume as a PDF and try again.", 415)
+    upload.stream.seek(0)
+    text = extract_text_from_pdf(upload.stream)
+    if len(text) < 100:
+        return error_response("no_text", "There's almost no readable text in that PDF. If it's a scan, export it from the original document instead.", 422)
+    result = read_resume_with_ollama(text)
+    if result:
+        return jsonify({**result, "method": "ollama"})
+    skills = find_skills(text)
+    if not skills:
+        return error_response("no_skills", "No technical skills were found in that resume. You can type them in instead.", 422)
+    return jsonify({"skills": skills, "job_titles": [], "method": "keywords"})
+
+
+@app.get("/search")
+def search_status():
+    return jsonify(search.status())
+
+
+@app.post("/search")
+def start_search():
+    # Requiring JSON makes browsers ask permission first, so other websites can't start a search.
+    if not request.is_json:
+        return error_response("bad_request", "Send JSON.", 415)
+    body = request.get_json(silent=True)
+    query = " ".join(str(body.get("query") or "").split())[:100] if isinstance(body, dict) else ""
+    if not query and not (isinstance(body, dict) and body.get("read_only") is True):
+        return error_response("no_query", "Enter a job title to search for.", 400)
+    try:
+        search.start(query or None)
+    except Busy:
+        return error_response("busy", "A search is already running.", 409)
+    return jsonify(search.status()), 202
+
+
+@app.post("/search/cancel")
+def cancel_search():
+    if not request.is_json:
+        return error_response("bad_request", "Send JSON.", 415)
+    search.cancel()
+    return jsonify(search.status())
+
+
+@app.get("/health")
+def health():
+    database = {"ok": False, "jobs": 0, "keyword_only": 0}
+    try:
+        with db.connect() as conn:
+            jobs, keyword_only = conn.execute("SELECT COUNT(*), COALESCE(SUM(read_by IS NOT 'ollama'), 0) FROM jobs").fetchone()
+        database = {"ok": True, "jobs": jobs, "keyword_only": keyword_only}
+    except sqlite3.Error as err:
+        app.logger.warning("Health check: database unavailable: %s", err)
+    running, installed = llm.status()
+    return jsonify({"database": database, "ollama": {"ok": running, "model": config.OLLAMA_MODEL, "model_ready": installed}})
+
 
 if __name__ == "__main__":
-    app.run(debug=True, port=5000)
+    print(f"Career Cortex is running at http://127.0.0.1:{config.PORT}")
+    app.run(host="127.0.0.1", port=config.PORT)

@@ -1,0 +1,122 @@
+"""Collects jobs in the background. Run directly to search from a terminal."""
+import argparse
+import logging
+import threading
+import time
+
+import config
+import db
+import extractor
+import llm
+from feeds import SOURCES
+
+log = logging.getLogger(__name__)
+
+
+class Busy(Exception):
+    pass
+
+
+class JobSearch:
+    """One search at a time: collect from every source, then let Ollama improve what it can."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._cancel = threading.Event()
+        self._thread = None
+        self._state = {"stage": "idle", "query": None, "source": None, "found": 0, "added": 0, "read": 0, "to_read": 0, "failed_sources": []}
+
+    def status(self):
+        with self._lock:
+            return {**self._state, "failed_sources": list(self._state["failed_sources"]), "running": self._state["stage"] in ("collecting", "reading")}
+
+    def _set(self, **changes):
+        with self._lock:
+            self._state.update(changes)
+
+    def start(self, query=None):
+        """Search for `query`. With no query, only read jobs that are already stored."""
+        with self._lock:
+            if self._state["stage"] in ("collecting", "reading"):
+                raise Busy
+            self._cancel.clear()
+            self._state = {"stage": "collecting" if query else "reading", "query": query, "source": None,
+                           "found": 0, "added": 0, "read": 0, "to_read": 0, "failed_sources": []}
+            self._thread = threading.Thread(target=self._run, args=(query,), daemon=True)
+        self._thread.start()
+
+    def cancel(self):
+        self._cancel.set()
+
+    def wait(self, timeout=None):
+        if self._thread:
+            self._thread.join(timeout)
+
+    def _run(self, query):
+        try:
+            if query:
+                self._collect(query)
+            if not self._cancel.is_set():
+                self._read()
+            self._set(stage="cancelled" if self._cancel.is_set() else "done", source=None)
+        except Exception:
+            log.exception("Search failed")
+            self._set(stage="failed", source=None)
+
+    def _collect(self, query):
+        found = added = 0
+        for name, fetch in SOURCES.items():
+            if self._cancel.is_set():
+                return
+            self._set(source=name)
+            try:
+                for job in fetch(query, config.JOBS_PER_SOURCE):
+                    if self._cancel.is_set():
+                        return
+                    found += 1
+                    with db.connect() as conn:
+                        added += db.save_job(conn, extractor.with_keywords({**job, "source": name}))
+                    self._set(found=found, added=added)
+            except db.sqlite3.Error:
+                raise
+            except Exception as err:  # One site being down must not lose the others.
+                log.warning("%s failed: %s", name, err)
+                with self._lock:
+                    self._state["failed_sources"].append(name)
+        if not found and len(self.status()["failed_sources"]) == len(SOURCES):
+            raise RuntimeError("Every source failed")
+
+    def _read(self):
+        if not all(llm.status()):
+            return
+        ids = extractor.pending_ids()
+        self._set(stage="reading", source=None, to_read=len(ids))
+        for n, job_id in enumerate(ids, 1):
+            if self._cancel.is_set():
+                return
+            extractor.read_job(job_id)
+            self._set(read=n)
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Collect remote jobs that match a search.")
+    parser.add_argument("query", help='what to search for, such as "backend engineer"')
+    search = JobSearch()
+    search.start(parser.parse_args().query)
+    last = None
+    while True:
+        s = search.status()
+        line = f"Reading {s['read']} of {s['to_read']}" if s["stage"] == "reading" else f"{s['found']} found, {s['added']} new"
+        if line != last:
+            print(line)
+            last = line
+        if not s["running"]:
+            break
+        time.sleep(0.5)
+    for name in s["failed_sources"]:
+        print(f"{name} could not be reached.")
+    print({"done": "Done.", "failed": "The search failed."}.get(s["stage"], s["stage"]))
+
+
+if __name__ == "__main__":
+    main()

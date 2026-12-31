@@ -2,6 +2,8 @@
 
 Hand it your resume. It collects remote job postings, scores each one against your skills, and shows which skills you're missing. It runs on your own computer, and your resume never leaves it.
 
+**[See what it does and try the demo](https://career-cortex.vercel.app)**
+
 ![A list of jobs with match scores, showing the skills you have and the ones you're missing. Sample data.](docs/matches.png)
 
 ## Run it
@@ -24,7 +26,7 @@ Without a model, Career Cortex finds skills by matching known names in the text.
 1. Install [Ollama](https://ollama.com) and start it.
 2. Run `ollama pull qwen2.5:14b` (about 9 GB).
 
-The app notices it by itself. For a smaller model, copy `.env.example` to `.env` and change `OLLAMA_MODEL`.
+The app notices it by itself. For a smaller model, copy `.env.example` to `.env` and change `OLLAMA_MODEL`. To see how well and how fast a model reads on your computer, run `python check_ollama.py`.
 
 ## How it works
 
@@ -76,6 +78,8 @@ npm run dev        # app, with python api.py running
 npm run dev:site   # public page
 npm run build      # type check and build both
 ```
+
+The public page is a static site. `vercel.json` holds its build settings.
 
 To add a job source, write a generator in `feeds.py` that yields jobs, and add it to `SOURCES`.
 

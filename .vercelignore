@@ -1,0 +1,7 @@
+# Only the public page is deployed. The app itself runs on people's own computers.
+/*
+!/web
+!/skill_aliases.json
+!/vercel.json
+/web/node_modules
+/web/dist

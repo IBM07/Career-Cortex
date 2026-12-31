@@ -13,6 +13,9 @@ from feeds import SOURCES
 log = logging.getLogger(__name__)
 
 
+MAX_MISSES = 5
+
+
 class Busy(Exception):
     pass
 
@@ -24,7 +27,7 @@ class JobSearch:
         self._lock = threading.Lock()
         self._cancel = threading.Event()
         self._thread = None
-        self._state = {"stage": "idle", "query": None, "source": None, "found": 0, "added": 0, "read": 0, "to_read": 0, "failed_sources": []}
+        self._state = {"stage": "idle", "query": None, "source": None, "found": 0, "added": 0, "read": 0, "to_read": 0, "ollama_stopped": False, "failed_sources": []}
 
     def status(self):
         with self._lock:
@@ -41,7 +44,7 @@ class JobSearch:
                 raise Busy
             self._cancel.clear()
             self._state = {"stage": "collecting" if query else "reading", "query": query, "source": None,
-                           "found": 0, "added": 0, "read": 0, "to_read": 0, "failed_sources": []}
+                           "found": 0, "added": 0, "read": 0, "to_read": 0, "ollama_stopped": False, "failed_sources": []}
             self._thread = threading.Thread(target=self._run, args=(query,), daemon=True)
         self._thread.start()
 
@@ -91,11 +94,19 @@ class JobSearch:
             return
         ids = extractor.pending_ids()
         self._set(stage="reading", source=None, to_read=len(ids))
-        for n, job_id in enumerate(ids, 1):
+        read = misses = 0
+        for job_id in ids:
             if self._cancel.is_set():
                 return
-            extractor.read_job(job_id)
-            self._set(read=n)
+            if extractor.read_job(job_id):
+                read, misses = read + 1, 0
+                self._set(read=read)
+                continue
+            # One odd posting is normal. Several in a row means Ollama is gone, and the rest would fail too.
+            misses += 1
+            if misses == MAX_MISSES:
+                self._set(ollama_stopped=True)
+                return
 
 
 def main():
@@ -115,6 +126,8 @@ def main():
         time.sleep(0.5)
     for name in s["failed_sources"]:
         print(f"{name} could not be reached.")
+    if s["ollama_stopped"]:
+        print("Ollama stopped giving usable answers. The remaining jobs keep their keyword results.")
     print({"done": "Done.", "failed": "The search failed."}.get(s["stage"], s["stage"]))
 
 

@@ -9,6 +9,7 @@ import config
 import db
 import extractor
 import job_search
+import llm
 
 JOBS = [
     dict(url="https://x.test/1", title="Backend Engineer", company="Acme", location="Spain, Italy", is_remote=True, job_type="Full-time",
@@ -193,3 +194,17 @@ def test_search_needs_json_and_a_title(client):
     assert client.post("/search", data={"query": "dev"}).status_code == 415
     assert client.post("/search", json={"query": "  "}).status_code == 400
     assert client.post("/search", json=[]).status_code == 400
+
+
+def test_search_stops_reading_when_ollama_dies(client, monkeypatch, model):
+    model.answer = "garbage"
+    monkeypatch.setattr(job_search, "MAX_MISSES", 2)
+    _, state = run_search(client, monkeypatch, {}, {"read_only": True})
+    assert state["stage"] == "done" and state["ollama_stopped"] and state["read"] == 0 and len(model.calls) == 2
+
+
+def test_requests_fit_the_context_and_skip_thinking(client, model):
+    llm.ask("prompt", "x" * 50_000, extractor.EXTRACTION_SCHEMA)
+    sent = model.calls[0]
+    assert len(sent["messages"][1]["content"]) == llm.MAX_CHARS and sent["options"]["num_ctx"] == llm.CONTEXT_TOKENS
+    assert sent["think"] is False and sent["format"]["required"]

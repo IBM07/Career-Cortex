@@ -28,6 +28,13 @@ OUTPUT FORMAT (JSON only, no explanations):
 """
 
 
+RESUME_SCHEMA = {
+    "type": "object",
+    "properties": {"skills": {"type": "array", "items": {"type": "string"}}, "job_titles": {"type": "array", "items": {"type": "string"}}},
+    "required": ["skills", "job_titles"],
+}
+
+
 def extract_text_from_pdf(pdf_file):
     """The PDF's text, or an empty string if it can't be read."""
     try:
@@ -39,7 +46,7 @@ def extract_text_from_pdf(pdf_file):
 
 def read_resume_with_ollama(text):
     """{"skills": [...], "job_titles": [...]}, or None if Ollama can't answer."""
-    data = llm.ask(RESUME_PROMPT, text) if all(llm.status()) else None
+    data = llm.ask(RESUME_PROMPT, text, RESUME_SCHEMA) if all(llm.status()) else None
     if not data:
         return None
     skills = unique_skills(data.get("skills"))

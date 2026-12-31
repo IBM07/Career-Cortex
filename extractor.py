@@ -33,9 +33,18 @@ Output: {"company":"TechCorp","location":"Remote","job_type":null,"seniority":"S
 """
 
 
+TEXT_OR_NULL = {"type": ["string", "null"]}
+EXTRACTION_SCHEMA = {
+    "type": "object",
+    "properties": {"company": TEXT_OR_NULL, "location": TEXT_OR_NULL, "job_type": TEXT_OR_NULL, "seniority": TEXT_OR_NULL,
+                   "required_skills": {"type": "array", "items": {"type": "string"}}},
+    "required": ["company", "location", "job_type", "seniority", "required_skills"],
+}
+
+
 def read_with_ollama(text):
     """The posting's fields, or None if the model gave nothing usable."""
-    data = llm.ask(EXTRACTION_PROMPT, text)
+    data = llm.ask(EXTRACTION_PROMPT, text, EXTRACTION_SCHEMA)
     if not data or not isinstance(data.get("required_skills"), list):
         return None
     fields = {k: v.strip() for k in ("company", "location", "job_type", "seniority")

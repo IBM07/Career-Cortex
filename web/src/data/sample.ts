@@ -55,7 +55,7 @@ const toJob = ({ description: _, ...row }: Row, skills: string[]): Job => {
 export const rankSample = (skills: string[]) =>
   SAMPLE_ROWS.map((r) => toJob(r, skills)).sort((a, b) => b.match_score_int - a.match_score_int || a.id - b.id);
 
-const idle: SearchStatus = { stage: "idle", running: false, query: null, source: null, found: 0, added: 0, read: 0, to_read: 0, failed_sources: [] };
+const idle: SearchStatus = { stage: "idle", running: false, query: null, source: null, found: 0, added: 0, read: 0, to_read: 0, ollama_stopped: false, failed_sources: [] };
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export const sampleSource: JobSource = {

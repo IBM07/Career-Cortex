@@ -62,6 +62,7 @@ export interface SearchStatus {
   added: number;
   read: number;
   to_read: number;
+  ollama_stopped: boolean;
   failed_sources: string[];
 }
 

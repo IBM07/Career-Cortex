@@ -8,3 +8,7 @@ web/dist/
 
 # Collected jobs
 /data/
+
+# Vercel
+.vercel
+.env.local

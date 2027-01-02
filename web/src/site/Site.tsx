@@ -79,7 +79,7 @@ function How() {
 const STEPS: { title: string; note?: string; cmd: string }[] = [
   { title: "Get the code", cmd: "git clone https://github.com/IBM07/Career-Cortex.git\ncd Career-Cortex\npip install -r requirements.txt" },
   { title: "Start it", cmd: "python api.py", note: "Open http://127.0.0.1:5000 and hand over your resume. There's no database to set up." },
-  { title: "Add Ollama for better reading", cmd: "ollama pull qwen2.5:14b", note: "Optional, and about 9 GB. To use a smaller model, set OLLAMA_MODEL in a .env file." },
+  { title: "Add Ollama for better reading", cmd: "ollama pull qwen3.5:4b-q4_K_M", note: "Optional, and 3.3 GB. With an 8 GB graphics card, the larger qwen3.5:9b-q4_K_M finds more. Set OLLAMA_MODEL in a .env file to use it." },
 ];
 
 function Install() {

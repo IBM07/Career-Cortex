@@ -15,7 +15,7 @@ You are an expert resume analyzer. Extract ALL technical skills from the resume 
 EXTRACTION RULES:
 1. Focus on technical skills: programming languages, frameworks, tools, platforms, databases, cloud services, methodologies
 2. Normalize skill names (e.g., "React.js" → "React", "Amazon Web Services" → "AWS")
-3. Include both hard skills and technologies
+3. If the resume has a skills section, include every technical item in it, even broad ones (e.g., "AI agents", "Prompt engineering"), then add what the experience and projects show
 4. Exclude soft skills (communication, leadership, etc.)
 5. Return only unique skills
 6. Suggest 1 to 3 short, common job titles this person is qualified for now, best fit first (e.g., "Backend Engineer")

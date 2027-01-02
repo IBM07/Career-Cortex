@@ -61,6 +61,18 @@ def test_jobicy_drops_unrelated_results(monkeypatch):
     assert (jobs[0]["company"], jobs[0]["location"], jobs[0]["posted_at"]) == ("R&D", "Canada, USA", "2026-01-02T00:00:00Z")
 
 
+@pytest.mark.parametrize("query, title, text, fits", [
+    ("AI Engineer", "Senior AI/ML Engineer", "", True),
+    ("AI Engineer", "Quality Assurance Engineer", "Maintain our AI tools", False),
+    ("Backend Developer", "Back-end Engineer", "", True),
+    ("Full Stack Engineer", "Fullstack Developer", "", True),
+    ("Python Engineer", "Software Engineer", "We use Python.", True),
+    ("Python Engineer", "Account Executive", "We use Python.", False),
+])
+def test_relevance(query, title, text, fits):
+    assert feeds.is_relevant(query, title, text) is fits
+
+
 def test_first_use_from_many_threads():
     def count(_):
         with db.connect() as conn:

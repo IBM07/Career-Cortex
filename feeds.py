@@ -5,6 +5,8 @@ from datetime import datetime, timezone
 import requests
 from bs4 import BeautifulSoup
 
+from skills import find_skills
+
 TIMEOUT = 25
 BLOCKS = ("p", "div", "li", "ul", "ol", "br", "h1", "h2", "h3", "h4", "h5", "h6", "section", "tr")
 
@@ -65,15 +67,32 @@ def himalayas(query, limit):
         page += 1
 
 
+SAME_ROLE = {"developer": "engineer", "dev": "engineer", "engineers": "engineer", "developers": "engineer"}
+
+
+def _words(text):
+    text = re.sub(r"(?i)\b(full|front|back)[\s-]?(stack|end)\b", r"\1\2", text).lower()
+    return {SAME_ROLE.get(w, w) for w in re.findall(r"[\w+#]+(?:\.\w+)*", text)}
+
+
+def is_relevant(query, title, text):
+    """True if the title has every word asked for. A known skill, such as Python, may be in the text instead."""
+    skills = _words(" ".join(find_skills(query)))
+    missing = _words(query) - _words(title)
+    return missing <= skills and missing <= _words(text)
+
+
 def jobicy(query, limit):
-    # Jobicy's search is loose, so keep only postings that mention every word asked for.
-    words = [w for w in re.findall(r"[\w+#.]+", query.lower()) if len(w) > 1]
-    data = _get("https://jobicy.com/api/jobs", {"tag": query, "count": min(limit, 100)})
+    # Jobicy also matches parts of words ("ai" in "maintain"), so ask for its maximum and keep what fits.
+    data = _get("https://jobicy.com/api/jobs", {"tag": query, "count": 100})
+    kept = 0
     for j in data.get("jobs") or []:
         text = html_to_text(j.get("jobDescription"))
-        haystack = f"{j['jobTitle']} {text}".lower()
-        if not all(w in haystack for w in words):
+        if kept == limit:
+            return
+        if not is_relevant(query, html_to_text(j["jobTitle"]), text):
             continue
+        kept += 1
         yield {
             "url": j["url"], "title": html_to_text(j["jobTitle"]), "company": html_to_text(j.get("companyName")) or None,
             "location": ", ".join(p.strip() for p in (j.get("jobGeo") or "").split(",") if p.strip()) or "Anywhere",

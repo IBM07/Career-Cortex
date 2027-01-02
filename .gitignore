@@ -12,3 +12,6 @@ web/dist/
 # Vercel
 .vercel
 .env.local
+
+# Personal resumes, so they are never committed.
+*.pdf

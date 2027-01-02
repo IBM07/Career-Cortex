@@ -24,9 +24,9 @@ Open http://127.0.0.1:5000, add your resume as a PDF, and choose **Find jobs**. 
 Without a model, Career Cortex finds skills by matching known names in the text. That works, but it misses unusual skills and can't suggest job titles from your resume. A local model does better:
 
 1. Install [Ollama](https://ollama.com) and start it.
-2. Run `ollama pull qwen2.5:14b` (about 9 GB).
+2. Run `ollama pull qwen3.5:4b-q4_K_M` (3.3 GB).
 
-The app notices it by itself. For a smaller model, copy `.env.example` to `.env` and change `OLLAMA_MODEL`. We tested with `qwen3.5:4b-q4_K_M` (3.3 GB): on a laptop with an 8 GB graphics card, it read a resume in about 3 seconds and a job in 1 to 2. To see how well and how fast a model reads on your computer, run `python check_ollama.py`.
+The app notices it by itself. On a laptop with an 8 GB graphics card, this model read a job in about 1 second. `qwen3.5:9b-q4_K_M` (6.6 GB) took about 2 seconds and missed fewer skills. To use it, pull it, copy `.env.example` to `.env` and change `OLLAMA_MODEL`. To see how well and how fast a model reads on your computer, run `python check_ollama.py`.
 
 ## How it works
 
@@ -49,6 +49,8 @@ python yc_scraper.py "python" --limit 30
 python wellfound_scraper.py --limit 30   # opens a browser for you to log in
 ```
 
+Y Combinator shows visitors only about 30 jobs, so expect a few matches per search.
+
 You can also search from a terminal: `python job_search.py "backend engineer"`.
 
 ## Settings
@@ -57,7 +59,7 @@ All optional, in `.env`:
 
 | Name | Default | Meaning |
 |---|---|---|
-| `OLLAMA_MODEL` | `qwen2.5:14b` | Model that reads resumes and postings |
+| `OLLAMA_MODEL` | `qwen3.5:4b-q4_K_M` | Model that reads resumes and postings |
 | `JOBS_PER_SOURCE` | `60` | Most jobs one search collects from each source |
 | `PORT` | `5000` | Port the app runs on |
 | `CAREER_CORTEX_DB` | `data/career_cortex.db` | Where jobs are stored |

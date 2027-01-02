@@ -4,6 +4,7 @@ import time
 from urllib.parse import urlencode
 
 from browser_jobs import job_links, open_browser, page_text, save, scroll_to_end
+from feeds import is_relevant
 
 BASE = "https://www.workatastartup.com"
 
@@ -31,10 +32,19 @@ def collect(query, limit):
         scroll_to_end(driver)
         cards = [(url, card) for url, link in job_links(driver, BASE) if (card := read_card(link))]
         print(f"{len(cards)} jobs found.")
-        for url, card in cards[:limit]:
+        # Without a login the site shows the same jobs whatever you search for, so check each one here.
+        matched = 0
+        for url, card in cards:
+            if matched == limit:
+                break
             driver.get(url)
             time.sleep(2)
-            added += save({**card, "url": url, "description": page_text(driver), "source": "Y Combinator"})
+            text = page_text(driver)
+            if not is_relevant(query, card["title"], text):
+                continue
+            matched += 1
+            added += save({**card, "url": url, "description": text, "source": "Y Combinator"})
+        print(f"{matched} of them match \"{query}\".")
     finally:
         driver.quit()
     return added

@@ -1,0 +1,56 @@
+{
+  "manifest_version": 3,
+  "name": "Career Cortex",
+  "version": "1.0",
+  "description": "Fills in job applications from your Career Cortex details. You check them and press Submit.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAwnrllICjdMfua8j2It36S4arGtaoPsfIpiuV9UaVmcFPiYyusUhW6Zt8gvpa5ro7W6FWiqQ6Xo1noAaDVSsUanVxk9HbEcFTzaTl8wrq6Mgd7CvUPFjb233kffHD75+z+y78ecnnDuSRFugNa732Y69qtACF/b8Mr6+Bot3EFuIx/QGTHajhLmdXYSlML6+pWMCQLc35+L+bTeEP9CtRgnOjZ7cGajtYvwbfeViyVFBUka++NVzOHtX85oHJ9r46JgcySGnAUdcj6MNLSX+e6SEWWHY5wQLvL7Hc8hHO1dN3SDvkMSbNb/SWKX/SyysWW15pOoLEq3Z7/SFGp2R8UQIDAQAB",
+  "minimum_chrome_version": "116",
+  "icons": {
+    "128": "icon.png"
+  },
+  "action": {
+    "default_title": "Fill in this application",
+    "default_icon": "icon.png"
+  },
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "storage",
+    "tabGroups"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1/*",
+    "http://localhost/*",
+    "https://*.greenhouse.io/*",
+    "https://jobs.ashbyhq.com/*",
+    "https://jobs.lever.co/*",
+    "https://jobs.eu.lever.co/*",
+    "https://jobs.smartrecruiters.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://*.greenhouse.io/*",
+        "https://jobs.ashbyhq.com/*",
+        "https://jobs.lever.co/*",
+        "https://jobs.eu.lever.co/*",
+        "https://jobs.smartrecruiters.com/*"
+      ],
+      "js": [
+        "form.js",
+        "apply.js"
+      ],
+      "all_frames": true,
+      "run_at": "document_idle"
+    }
+  ],
+  "externally_connectable": {
+    "matches": [
+      "http://127.0.0.1/*",
+      "http://localhost/*"
+    ]
+  }
+}

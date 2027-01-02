@@ -88,7 +88,7 @@ export function App({ source }: { source: JobSource }) {
       {view === "resume" ? (
         <ResumeView source={source} health={health.data} recheck={retry} find={find} onRead={(r) => { setSuggestions(r.job_titles); if (r.job_titles[0]) setTitle(r.job_titles[0]); if (r.months !== null) setYears(String(Math.min(10, Math.floor(r.months / 12)))); }} skills={skills} setSkills={setSkills} onCompare={() => go("matches")} />
       ) : view === "saved" ? (
-        <SavedView source={source} skills={skills} rev={keepRev} params={params} set={set} onKeep={keep} keepError={keepError} onFind={() => go("matches")} />
+        <SavedView source={source} skills={skills} rev={keepRev} params={params} set={set} onKeep={keep} keepError={keepError} onFind={() => go("matches")} onSetUp={() => { go(null); setTimeout(() => document.getElementById("apply-h")?.scrollIntoView(), 600); }} />
       ) : (
         <MatchesView source={source} health={health.data} find={find} rev={`${rev}.${keepRev}`} onKeep={keep} keepError={keepError} query={readQuery(params, skills, country, years)} set={set} />
       )}

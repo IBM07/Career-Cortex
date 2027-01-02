@@ -78,7 +78,7 @@ function Skills({ job }: { job: Job }) {
   );
 }
 
-export function JobRow({ job, onOpen, onKeep }: { job: Job; onOpen?: () => void; onKeep?: (status: JobStatus | null) => void }) {
+export function JobRow({ job, onOpen, onKeep, picked, onPick }: { job: Job; onOpen?: () => void; onKeep?: (status: JobStatus | null) => void; picked?: boolean; onPick?: (on: boolean) => void }) {
   const date = formatDate(job.posted_date);
   return (
     <article className="job-row">
@@ -97,6 +97,7 @@ export function JobRow({ job, onOpen, onKeep }: { job: Job; onOpen?: () => void;
       </div>
       <div className="row-side">
         {date && <time className="row-date" dateTime={job.posted_date!}>{date}</time>}
+        {onPick && !job.closed && <label className="check row-pick"><input type="checkbox" checked={!!picked} onChange={(e) => onPick(e.target.checked)} />Fill in<span className="sr-only"> the application for {job.title}</span></label>}
         {onKeep && job.status !== "applied" && (
           <button type="button" className="link" onClick={() => onKeep(job.status ? null : "saved")}>{job.status ? "Remove" : "Save"}<span className="sr-only"> {job.title}</span></button>
         )}

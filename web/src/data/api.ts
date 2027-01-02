@@ -50,6 +50,10 @@ export const apiSource: JobSource = {
   resume: async (jobId, signal) => (await request<{ resume: Resume | null }>(resumeUrl(jobId), { signal })).resume,
   saveResume: async (jobId, blocks) => (await send<{ resume: Resume }>(resumeUrl(jobId), { blocks }, "PUT")).resume,
   deleteResume: () => request("/resume", { method: "DELETE" }),
+  details: (signal) => request("/details", { signal }),
+  saveDetails: (details) => send("/details", { details }, "PUT"),
+  editAnswer: (id, value) => send(`/answers/${id}`, { value }, "PUT"),
+  deleteAnswer: (id) => request(`/answers/${id}`, { method: "DELETE" }),
   suggest: (jobId, skills, signal) => send(`${resumeUrl(jobId)}/suggest`, { skills }, "POST", signal),
   acceptChanges: async (jobId, skills, lines) => (await send<{ resume: Resume }>(`${resumeUrl(jobId)}/changes`, { skills, lines })).resume,
   parseResume(file, keep, signal) {

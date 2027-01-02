@@ -37,11 +37,12 @@ The app notices it by itself. On a laptop with an 8 GB graphics card, this model
 | Compare | `skills.py` | Score = skills you have ÷ skills the job asks for. "React.js" and "React" count as the same skill |
 | Update | `resume_layout.py`, `resume_update.py`, `resume_pdf.py` | Rebuilds your resume, adds the skills you confirm and prints it as a PDF. Suggested lines with a word, number or skill you didn't give are rejected |
 | Fit | `experience.py`, `places.py`, `nationality.py` | Hides jobs that ask for too much experience or aren't open to your country |
+| Apply | `answers.py`, `extension/` | Fills in application forms in Chrome for you to check |
 | Show | `api.py`, `web/` | A local web app |
 
 Himalayas and Jobicy are sent the job title, and the country and experience level if you set them. Companies are only asked for their job lists and postings, so they don't see what you search for. The ones on SmartRecruiters are also sent the country.
 
-Your resume's text is kept in the database on your computer until you choose **Delete my resume**. The PDF you add isn't kept. Scanned resumes can't be read, and the new PDF can only show Latin and Cyrillic letters.
+Your resume's text is kept in the database on your computer until you choose **Delete my resume and details**, which also deletes your details and kept answers. The PDF you add isn't kept. Scanned resumes can't be read, and the new PDF can only show Latin and Cyrillic letters.
 
 ### Which jobs you see
 
@@ -50,9 +51,25 @@ Your resume's text is kept in the database on your computer until you choose **D
 - **Nationals-only jobs are marked.** Roles such as "UAE nationals only" say so next to the company name. It's read from the posting, so an unusual wording can be missed.
 - **Your own list.** Save a job, or mark it as applied, and it appears under **Saved**. Those jobs stay after they close, marked as closed.
 - **Missing a skill you have?** Open the job, choose **I have some of these** and tick them. Say where you used one, and Ollama suggests a line for your resume. Each change waits for your approval. You get a copy of your resume for that job as a PDF, in the app's own clean layout.
-- **Closed jobs go. Each search removes stored jobs, except your own list, that a company no longer lists, and jobs whose closing date on Himalayas or Jobicy has passed.
+- **Closed jobs go.** Each search removes stored jobs, except your own list, that a company no longer lists, and jobs whose closing date on Himalayas or Jobicy has passed.
 - **Related titles count.** "AI Engineer" also finds "Machine Learning Engineer" and "Forward Deployed Engineer" on company pages. At most 5 such jobs come from one company.
 - **Related skills count.** If you know PostgreSQL, a job asking for SQL isn't a gap. The list is in `skill_implies.json`.
+
+## Fill in applications in Chrome
+
+An optional extension fills in application forms. **It never submits.** You check each form and press Submit yourself.
+
+1. Open `chrome://extensions`, turn on **Developer mode**, choose **Load unpacked** and pick the `extension` folder. It also works in Edge.
+2. In Career Cortex, open **Resume** and fill in **Your details**.
+3. Under **Saved**, tick up to 10 jobs and choose **Fill in applications**. Each opens in its own tab.
+
+A panel on each form lists what was filled in, what AI wrote or chose, and what's left for you. Your resume is attached: the copy for that job if you made one. When a form's confirmation page appears, the job is marked as applied.
+
+- **It doesn't guess.** Work permission comes from the countries you list. Questions about gender, health, past employers or agreements are left for you, and so is anything not in your details. Other fields can still be wrong, so read the form before you send it.
+- **Written answers are drafts.** Ollama writes them from your resume. If a company says it doesn't accept AI answers, nothing is drafted. Unusual wording can be missed.
+- **Keep an answer.** Choose **Remember my answers** in the panel, and the next form that asks the same question is filled in.
+- **Where it works.** Greenhouse, Lever, Ashby and SmartRecruiters forms by itself. On any other form, press the extension's icon. It may not manage every form.
+- **Where your details go.** They stay on your computer until they're put in a form. Some job sites upload your resume as soon as it's attached, before you submit.
 
 ## Where jobs come from
 

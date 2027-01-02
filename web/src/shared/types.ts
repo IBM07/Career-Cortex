@@ -104,6 +104,20 @@ export interface LineChange {
   text: string;
 }
 
+export type TextDetail = "first_name" | "last_name" | "preferred_name" | "email" | "phone" | "city" | "linkedin" | "github" | "website" | "employer" | "job_title" | "notice" | "salary" | "heard";
+
+/** What the person wants application forms to say. */
+export type Details = Partial<Record<TextDetail, string>> & { country?: string; relocate?: "" | "yes" | "no"; work_countries: string[] };
+
+export interface DetailsPage {
+  /** Null until the person saves them. */
+  details: Details | null;
+  /** What the resume shows. */
+  suggested: Partial<Details>;
+  /** Answers kept from forms. */
+  answers: { id: number; label: string; value: string }[];
+}
+
 export interface Suggestions {
   items: { skill: string; row: number | null; line: (LineChange & { old: string; by: "ollama" | "you" }) | null }[];
   rows: { id: number; label: string }[];
@@ -144,7 +158,12 @@ export interface JobSource {
   /** The main resume, or with a job id the copy made for that job. */
   resume(jobId: number | null, signal?: AbortSignal): Promise<Resume | null>;
   saveResume(jobId: number | null, blocks: Block[]): Promise<Resume>;
+  /** Deletes the resume, its copies, the person's details and the answers they kept. */
   deleteResume(): Promise<unknown>;
+  details(signal?: AbortSignal): Promise<DetailsPage>;
+  saveDetails(details: Details): Promise<unknown>;
+  editAnswer(id: number, value: string): Promise<unknown>;
+  deleteAnswer(id: number): Promise<unknown>;
   suggest(jobId: number, skills: { skill: string; note: string }[], signal?: AbortSignal): Promise<Suggestions>;
   acceptChanges(jobId: number, skills: { skill: string; row: number | null }[], lines: LineChange[]): Promise<Resume>;
 }

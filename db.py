@@ -38,6 +38,16 @@ CREATE TABLE IF NOT EXISTS resume (
     file_name TEXT NOT NULL,
     changed INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS details (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    data TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS saved_answers (
+    id INTEGER PRIMARY KEY,
+    question TEXT NOT NULL UNIQUE,
+    label TEXT NOT NULL,
+    value TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS resume_copies (
     job_id INTEGER PRIMARY KEY REFERENCES jobs (id) ON DELETE CASCADE,
     data TEXT NOT NULL
@@ -155,11 +165,27 @@ def save_resume(conn, resume, job_id=None, changed=True):
                  (data, resume["file_name"], int(changed)))
 
 
+def get_details(conn):
+    """What the person told the app about themselves for application forms. None before they saved anything."""
+    row = conn.execute("SELECT data FROM details").fetchone()
+    return json.loads(row["data"]) if row else None
+
+
+def save_details(conn, details):
+    conn.execute("INSERT INTO details VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET data = excluded.data", (json.dumps(details, ensure_ascii=False),))
+
+
+def save_answer(conn, question, label, value):
+    conn.execute("INSERT INTO saved_answers (question, label, value) VALUES (?, ?, ?) ON CONFLICT (question) DO UPDATE SET label = excluded.label, value = excluded.value", (question, label, value))
+
+
 def delete_resume(conn):
-    """Delete the resume and every copy of it, and wipe what they left behind in the file."""
+    """Delete the resume, its copies, the person's details and answers, and wipe what they left behind in the file."""
     conn.execute("PRAGMA secure_delete = ON")
     conn.execute("DELETE FROM resume_copies")
     conn.execute("DELETE FROM resume")
+    conn.execute("DELETE FROM details")
+    conn.execute("DELETE FROM saved_answers")
     conn.commit()
     conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")  # Recent changes also sit in a second file.
 

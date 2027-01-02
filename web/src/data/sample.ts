@@ -116,6 +116,10 @@ export const sampleSource: JobSource = {
   resume: async () => null,
   saveResume: async () => noResume(),
   deleteResume: async () => {},
+  details: async () => ({ details: null, suggested: {}, answers: [] }),
+  saveDetails: async () => {},
+  editAnswer: async () => {},
+  deleteAnswer: async () => {},
   suggest: async () => noResume(),
   acceptChanges: async () => noResume(),
   async parseResume() {

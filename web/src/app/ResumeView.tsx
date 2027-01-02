@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type DragEvent } from "react";
 import { mergeSkills, SkillEditor } from "../shared/skills";
 import { SourceError, type Health, type JobSource, type ParsedResume, type Resume } from "../shared/types";
+import { DetailsForm } from "./DetailsForm";
 import { FindJobs, SearchProgress } from "./FindJobs";
 import { Command } from "./Notice";
 import { CantPrint, DownloadPdf, Pages, ResumeEditor } from "./ResumeEditor";
@@ -53,11 +54,11 @@ function Stored({ source, resume, rev, onChange }: { source: JobSource; resume: 
       <div className="sheet-actions">
         <button type="button" className="btn btn-quiet" onClick={() => setEditing(true)}>Edit</button>
         <DownloadPdf jobId={null} />
-        {!asking && <button type="button" className="btn btn-quiet" onClick={() => setAsking(true)}>Delete my resume</button>}
+        {!asking && <button type="button" className="btn btn-quiet" onClick={() => setAsking(true)}>Delete my resume and details</button>}
       </div>
       {asking && (
         <div className="stored-ask" role="alert">
-          <p>Delete your resume and every copy made for a job? This can't be undone.</p>
+          <p>Delete your resume, every copy made for a job, your details and the answers you kept? This can't be undone.</p>
           <div className="sheet-actions">
             <button type="button" className="btn btn-red" onClick={remove}>Delete</button>
             <button type="button" className="btn btn-quiet" autoFocus onClick={() => setAsking(false)}>Keep it</button>
@@ -188,6 +189,7 @@ export function ResumeView({ source, health, recheck, find, onRead, skills, setS
           </div>
         )}
         {stored.data && <Stored source={source} resume={stored.data} rev={rev} onChange={() => setRev(Date.now())} />}
+        {stored.data && <DetailsForm source={source} countries={find.countries} rev={rev} />}
       </section>
 
       <section className="resume-out" aria-labelledby="skills-h">

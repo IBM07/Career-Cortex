@@ -4,10 +4,13 @@ import json
 import math
 import re
 import sqlite3
+import threading
+import uuid
 
 from flask import Flask, jsonify, request, send_file, send_from_directory
 from werkzeug.exceptions import RequestEntityTooLarge
 
+import answers
 import config
 import db
 import llm
@@ -306,6 +309,120 @@ def accept_changes(job_id):
         if not job["status"]:
             db.set_status(conn, job_id, "saved")  # Otherwise the copy would go when the job closes.
     return jsonify({"resume": show_resume(made)})
+
+
+@app.get("/details")
+def get_details():
+    with db.connect() as conn:
+        details, resume = db.get_details(conn), db.get_resume(conn)
+        saved = [dict(r) for r in conn.execute("SELECT id, label, value FROM saved_answers ORDER BY label")]
+    return jsonify({"details": details, "suggested": answers.from_resume(resume["blocks"]) if resume else {}, "answers": saved})
+
+
+@app.put("/details")
+def save_details():
+    try:
+        details = answers.clean_details(sent_object().get("details"))
+    except ValueError as err:
+        return error_response("bad_details", str(err), 400)
+    with db.connect() as conn:
+        db.save_details(conn, details)
+    return jsonify({"details": details})
+
+
+@app.put("/answers/<int:answer_id>")
+def edit_answer(answer_id):
+    value = sent_object().get("value")
+    if not isinstance(value, str) or not value.strip():
+        return error_response("bad_answer", "Write an answer, or delete it.", 400)
+    with db.connect() as conn:
+        conn.execute("UPDATE saved_answers SET value = ? WHERE id = ?", (value.strip()[:3000], answer_id))
+    return jsonify({"ok": True})
+
+
+@app.delete("/answers/<int:answer_id>")
+def delete_answer(answer_id):
+    with db.connect() as conn:
+        conn.execute("DELETE FROM saved_answers WHERE id = ?", (answer_id,))
+    return jsonify({"ok": True})
+
+
+thinking = {}  # Ticket: what the model has answered so far, for forms that are open now.
+one_at_a_time = threading.Lock()
+
+
+def find_job(conn, body):
+    """The stored job that a form belongs to: by id, or by the address of the page."""
+    job_id, url = body.get("job_id"), str((body.get("page") or {}).get("url") or "") if isinstance(body.get("page"), dict) else ""
+    row = conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone() if type(job_id) is int else None
+    if not row and url:
+        row = conn.execute("SELECT * FROM jobs WHERE url IN (?, ?)", (url.split("?")[0], re.sub(r"/(?:apply|application)/?$", "", url.split("?")[0]))).fetchone()
+    return dict(row) if row else None
+
+
+@app.post("/apply/answers")
+def form_answers():
+    """What goes in each field of an application form. Answers that need the model come later, through the ticket."""
+    body = sent_object()
+    fields = answers.clean_fields(body.get("fields"))
+    page = body.get("page") if isinstance(body.get("page"), dict) else {}
+    page = {k: str(page.get(k) or "")[:20_000] for k in ("title", "text")}
+    with db.connect() as conn:
+        job, details = find_job(conn, body), db.get_details(conn)
+        saved = {r["question"]: r["value"] for r in conn.execute("SELECT question, value FROM saved_answers")}
+        main = db.get_resume(conn)
+        made = db.get_resume(conn, job["id"]) if job else None
+    if details is None:
+        return error_response("no_details", "Save Your details on the Resume page of Career Cortex first.", 404)
+    done, rest, banned = answers.plan(fields, details, saved, job, page)
+    resume = made or main
+    if not resume:
+        done = {k: answers.left("There's no resume in Career Cortex yet") if a["source"] == "resume" else a for k, a in done.items()}
+    ticket = uuid.uuid4().hex
+    if rest:
+        state = thinking[ticket] = {"answers": {}, "finished": False}
+        for old in list(thinking)[:-40]:
+            thinking.pop(old, None)
+
+        def work():
+            try:
+                with one_at_a_time:
+                    for key, found in answers.think(rest, details, resume, job, page):
+                        state["answers"][key] = found
+            except Exception:
+                app.logger.exception("Answering a form failed")
+            finally:
+                state["finished"] = True
+        threading.Thread(target=work, daemon=True).start()
+    return jsonify({"ticket": ticket if rest else None, "answers": done, "pending": [f["key"] for f in rest], "no_ai": banned,
+                    "job": {"id": job["id"], "title": job["title"], "company": job["company"]} if job else None,
+                    "resume": {"url": f"/jobs/{job['id']}/resume.pdf" if made else "/resume.pdf", "made_for_job": bool(made)} if resume else None})
+
+
+@app.get("/apply/answers/<ticket>")
+def more_answers(ticket):
+    state = thinking.get(ticket)
+    if not state:
+        return error_response("not_found", "Those answers are gone. Reload the form.", 404)
+    finished = state["finished"]
+    return jsonify({"answers": dict(state["answers"]), "finished": finished})
+
+
+@app.post("/apply/remember")
+def remember_answers():
+    """Keeps answers that the person chose to keep. Ones that depend on an unknown company or country are skipped."""
+    body, kept = sent_object(), 0
+    with db.connect() as conn:
+        job = find_job(conn, body)
+        for item in sent_list(body, "answers"):
+            fields, value = answers.clean_fields([item]), item.get("value")
+            if not fields or not isinstance(value, str) or not value.strip() or answers.is_consent(fields[0]) or fields[0]["type"] == "file":
+                continue
+            question = answers.question(fields[0], job)
+            if not question.endswith("|?"):
+                db.save_answer(conn, question, fields[0]["label"][:300], value.strip()[:3000])
+                kept += 1
+    return jsonify({"kept": kept})
 
 
 @app.get("/search")

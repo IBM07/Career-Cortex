@@ -135,6 +135,11 @@ input[type="range"]::-moz-range-thumb { width: 0.75rem; height: 1.5rem; backgrou
 .details-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr)); align-items: end; gap: 1rem; margin-top: 1.25rem; }
 .work { margin: 1.5rem 0 0; padding: 0; border: 0; min-width: 0; }
 .work .muted { margin-bottom: 0.75rem; font-size: 0.9375rem; }
+.hours { display: block; max-width: 10rem; }
+.ticks { margin: 1rem 0 0; padding: 0; border: 0; min-width: 0; display: flex; flex-wrap: wrap; gap: 0.25rem 1.25rem; }
+.ticks legend { margin-bottom: 0.25rem; }
+.ticks label { display: inline-flex; align-items: center; gap: 0.5rem; min-height: 2.25rem; }
+.ticks input { width: 1.125rem; height: 1.125rem; accent-color: var(--red); }
 .work .skill-list { margin-bottom: 0.75rem; }
 .fill-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem 2rem; padding: 1rem 0; border-bottom: 1px solid var(--rule); }
 .fill-bar p { max-width: 60ch; color: var(--ink-2); }

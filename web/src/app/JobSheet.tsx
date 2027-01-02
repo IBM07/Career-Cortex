@@ -3,6 +3,7 @@ import { CopyButton } from "../shared/CopyButton";
 import { companyOf, formatDate, isThin, jobFacts, Kept, onCompanySite, OnlyFor, Score } from "../shared/JobRow";
 import { SkillMark } from "../shared/skills";
 import type { JobDetail, JobSource, JobStatus } from "../shared/types";
+import { openingJob } from "./extension";
 import { LoadError } from "./Notice";
 import { ResumeUpdate } from "./ResumeUpdate";
 import { useLoad } from "./state";
@@ -52,7 +53,7 @@ function Body({ job, source, onKeep, keepError, onUpdated, onAddResume }: Shared
         <p>{n ? <>You have <strong>{job.skills_matched.length} of the {n}</strong> {n === 1 ? "skill" : "skills"} found in this posting.{isThin(job) && " That's too few to be sure, so read it yourself."}</> : "No required skills were found in this posting, so there's nothing to score."}</p>
       </div>
       <div className="sheet-actions">
-        {url && <a className={`btn ${done ? "btn-quiet" : "btn-red"}`} href={url} target="_blank" rel="noreferrer noopener">{done ? "Open the posting" : <>Apply on {onCompanySite(job) ? "the company's site" : job.source}</>}<span className="sr-only"> (opens in a new tab)</span></a>}
+        {url && <a className={`btn ${done ? "btn-quiet" : "btn-red"}`} href={url} target="_blank" rel="noreferrer noopener" onClick={() => openingJob(job.id)} onAuxClick={() => openingJob(job.id)}>{done ? "Open the posting" : <>Apply on {onCompanySite(job) ? "the company's site" : job.source}</>}<span className="sr-only"> (opens in a new tab)</span></a>}
         <button type="button" className="btn btn-quiet" onClick={() => onKeep(job.status === "applied" ? "saved" : "applied")}>{job.status === "applied" ? "I haven't applied" : "Mark as applied"}</button>
         {job.status !== "applied" && <button type="button" className="btn btn-quiet" onClick={() => onKeep(job.status ? null : "saved")}>{job.status ? "Remove from saved" : "Save"}</button>}
         <CopyButton text={summary} label="Copy summary" />

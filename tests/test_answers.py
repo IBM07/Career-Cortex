@@ -68,7 +68,7 @@ def test_a_question_that_gives_orders_to_an_ai_gets_no_draft(model):
         assert answers.draft(field(label, kind="long"), resume, None, {})["value"] is None
     assert not model.calls
     model.answer = json.dumps({"text": "You can reach me on +351 210 000 000 at any time"})
-    assert answers.draft(field("Tell us about yourself", kind="long"), resume, None, {}) is None
+    assert answers.draft(field("Tell us about yourself", kind="long"), resume, None, {})["value"] is None
     assert "+351" not in str(model.calls)
 
 

@@ -17,7 +17,7 @@
 
   const CONTROLS = "input:not([type=hidden]),select,textarea";
   /** What an upload box says about itself, which isn't what it is for. */
-  const UPLOAD = /^(?:drop|drag|select|choose|click|upload|browse|attach|add|file)\b.*\b(?:files?|pdf|docx?|here|drop|browse|select|device|computer)\b|\.docx?\b|^(?:pdf|docx?)\b|^no file|max(?:imum)? .*mb/i;
+  const UPLOAD = /^total \d+ files? selected$|^(?:drop|drag|select|choose|click|upload|browse|attach|add|file)\b.*\b(?:files?|pdf|docx?|here|drop|browse|select|device|computer)\b|\.docx?\b|^(?:pdf|docx?)\b|^no file|max(?:imum)? .*mb/i;
   const FILE_NAME = /[\w)\]-]\s?\.{1,4}(?:pdf|docx?|rtf|odt)\b/i;
   const SEARCH = /^(?:search|suche|buscar|rechercher|pesquisar|cerca|zoeken)\b.{0,12}$/i;
   const GENERIC = /^(?:select|choose|attach|upload|browse|enter manually|type here|start typing|select an option|choose (?:a )?file|upload (?:a )?file)[\s.…]*$/i;
@@ -53,7 +53,67 @@
       if (lead) return { text: lead };
     }
     if (file && /resume|résumé|(?:^|[^a-z])cv(?:[^a-z]|$)|curriculum|lebenslauf/i.test(`${el.name} ${el.id}`)) return { text: "Resume" };
-    return { text: clean(el.getAttribute("description")) };
+    return { text: clean(el.getAttribute("description")) || (file ? "" : greyText(el)) };
+  }
+  const DATE_PART = /^(?:month|year|day|mm|yyyy|dd)$/i;
+  /** The example text in a field without a label, such as "Institution". A month or year also gets the name of the date it belongs to. */
+  function greyText(el) {
+    const first = el.tagName === "SELECT" && el.options[0];
+    const text = clean(el.tagName === "SELECT" ? (first && (!first.value || first.disabled) ? first.textContent : "") : el.placeholder ?? "").replace(/^[-–—\s]+|[\s.…–—-]+$/g, "");
+    if (!/\p{L}{2}/u.test(text) || text.length > 80 || /^(?:e\.?g\b|ex\b|example|for example|https?:|www\.)|@|^[dmyj\W]+$/i.test(text) && !DATE_PART.test(text) || GENERIC.test(text)) return "";
+    if (!DATE_PART.test(text)) return text.replace(/^(?:select|choose|enter|add|type)\s+(?:your |an? |the )?/i, "");
+    for (let box = el.parentElement, depth = 0; box && depth < 4; box = box.parentElement, depth++) {
+      const parts = [...box.querySelectorAll(CONTROLS)];
+      if (parts.length > 3) break;
+      if (parts.length > 1 && parts.every((p) => p.tagName === "SELECT" || p === el)) {
+        const name = labelOf(parts).text;
+        if (name) return `${name.replace(/\s*[*✱]/g, "")} ${text}${/[*✱]/.test(name) ? " *" : ""}`;
+      }
+    }
+    return text;
+  }
+
+  const ROW_TITLE = "h1,h2,h3,h4,h5,h6,legend,label,[class*=heading i],[class*=section-title i]";
+  /** The headings above a field, nearest first, such as ["Position 1", "Work Experience"]. */
+  function headingsOf(el) {
+    const found = [];
+    for (let box = el, depth = 0; box && depth < 14 && found.length < 4; box = up(box), depth++) {
+      const parent = up(box);
+      if (!parent?.children) break;
+      for (let near = box.previousElementSibling, n = 0; near && n < 30; near = near.previousElementSibling, n++) {
+        if (near.matches(CONTROLS) || near.querySelector(CONTROLS)) continue;
+        const heads = [...(near.matches(ROW_TITLE) ? [near] : []), ...near.querySelectorAll(ROW_TITLE)].filter((h) => clean(h.textContent).length < 80 && clean(h.textContent));
+        // A label belongs to the field after it, unless what follows is a whole group.
+        const head = heads.reverse().find((h) => h.tagName !== "LABEL" || !h.htmlFor && box.querySelectorAll?.(CONTROLS).length > 1);
+        if (head) { found.push(clean(head.textContent)); break; }
+      }
+      if (parent.tagName === "FIELDSET" && parent.querySelector(":scope > legend")) found.push(clean(parent.querySelector(":scope > legend").textContent));
+      if (parent.tagName === "BODY" || parent.matches?.("[role=dialog],dialog")) break;
+    }
+    return [...new Set(found)].slice(0, 4);
+  }
+  /** What is written just below a field, such as "Press Enter to add a skill". */
+  function helpOf(el) {
+    const said = byId(el, el.getAttribute("aria-describedby"));
+    if (said) return said.slice(0, 200);
+    for (let box = el.parentElement, depth = 0; box && depth < 3; box = box.parentElement, depth++) {
+      if (box.querySelectorAll(CONTROLS).length > 1) return "";
+      const text = [...box.querySelectorAll("p,small,span,div")].filter((x) => !x.children.length && x.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_PRECEDING && !x.closest("button,label")).map((x) => clean(x.textContent)).filter(Boolean).join(" ");
+      if (text) return text.slice(0, 200);
+    }
+    return "";
+  }
+
+  const CROSS = /^[×✕✖✗xX]$/;
+  /** The tags that a box has already turned into, such as skills. Each has its own button to remove it. */
+  function tagsNear(el) {
+    for (let box = el.parentElement, depth = 0; box && depth < 5; box = box.parentElement, depth++) {
+      if ([...box.querySelectorAll(CONTROLS)].some((c) => c !== el)) return [];
+      const found = [...box.querySelectorAll("button,[role=button],[data-testid*=remove i]")].filter((b) => CROSS.test(clean(b.textContent)) || /^(?:remove|delete)\b/i.test(b.getAttribute("aria-label") ?? "") || !clean(b.textContent) && b.querySelector("svg"))
+        .map((b) => clean([...b.parentElement.childNodes].filter((n) => n !== b).map((n) => n.textContent).join(" ")).replace(/\s*[×✕✖✗]$/, "") || clean(b.textContent).replace(/\s*[×✕✖✗]$/, "")).filter((t) => t && t.length < 60);
+      if (found.length) return found;
+    }
+    return [];
   }
   /** The first words in `box` that come before `el`. Finds titles that are plain text. */
   function leadText(box, el, vague) {
@@ -103,6 +163,7 @@
       let text = label;
       while (MARK.test(text)) text = text.replace(MARK, "");
       // An upload box changes its own text once it holds a file, so it keeps the name it had.
+      if (type === "file") text = text.replace(/^total \d+ files? selected\s*/i, "");
       if (type === "file") names.has(el) ? text = names.get(el) : text && names.set(el, text);
       const base = `${type}|${text}|`;
       let key = base;
@@ -110,7 +171,14 @@
       used.add(key);
       owners.set(key, el);
       fields.push({ key, type, label: text.slice(0, 1500), required, options: [], value: "", hint: clean(`${el.name ?? ""} ${el.id ?? ""} ${el.autocomplete ?? ""} ${el.type ?? ""}`), els, ...more, label: text.slice(0, 1500) });
+      const field = fields.at(-1);
+      if (type !== "file") Object.assign(field, { heads: headingsOf(el), placeholder: clean(el.placeholder).slice(0, 100), help: helpOf(el) });
+      if (/^(?:text|long)$/.test(type) && /\bcommas?\b|(?:press|hit) enter|enter to add/i.test(`${field.placeholder} ${field.help}`)) {
+        const tags = tagsNear(el);
+        Object.assign(field, { tags: true, value: [...tags, field.value].filter(Boolean).join(", ") });
+      }
     };
+    const days = new Set();
     for (const el of all(root, "input,select,textarea,button,[role=combobox]:not(input)")) {
       const type = el.tagName === "INPUT" ? el.type : "";
       if (codes.has(el)) continue; // Filled in together with the phone number.
@@ -119,6 +187,15 @@
         const pair = el.parentElement && [...el.parentElement.children].filter((b) => b.tagName === "BUTTON");
         if (pair?.length === 2 && pair[0] === el && /^yes$/i.test(clean(el.textContent)) && /^no$/i.test(clean(pair[1].textContent)))
           add(pair, "choice", { options: ["Yes", "No"], value: clean(pair.find((b) => b.getAttribute("aria-pressed") === "true" || /active|selected/i.test(b.className))?.textContent) });
+        else if (DAY.test(clean(el.textContent)) && !days.has(el)) {
+          // Days of the week as buttons that stay pressed.
+          const week = weekOf(el);
+          week.forEach((b) => days.add(b));
+          if (week.length > 4) {
+            for (const b of week) if (!plainLook.has(b)) plainLook.set(b, week.map((x) => x.className).sort((x, y) => week.filter((w) => w.className === y).length - week.filter((w) => w.className === x).length)[0]);
+            add(week, "many", { label: labelOf(week).text || "Days available", options: week.map((b) => clean(b.textContent)), value: week.filter(pressed).map((b) => clean(b.textContent)).join(", ") });
+          }
+        }
         continue;
       }
       if (el.disabled || /^(?:hidden|password|submit|button|image|reset|search)$/.test(type) || /captcha/i.test(`${el.name} ${el.id} ${el.className}`) || el.closest("[class*=captcha i],[id*=captcha i],[role=search],[role=listbox]")) continue;
@@ -130,7 +207,7 @@
       if (type === "radio" || type === "checkbox") {
         const box = el.closest("fieldset,[role=radiogroup],[role=group],ul");
         const near = el.name && [...all(root, `input[type=${type}]`)].filter((x) => x.name === el.name && x.form === el.form);
-        const id = type === "radio" && near ? el.name : box ?? (near && near.length > 1 ? el.name : el);
+        const id = type === "radio" && near ? el.name : box ?? (near && near.length > 1 ? el.name : type === "checkbox" ? boxesWith(el) ?? el : el);
         if (!groups.has(id)) groups.set(id, []);
         groups.get(id).push(el);
         if (groups.get(id).length === 1) fields.push({ group: groups.get(id), type });
@@ -159,6 +236,27 @@
       add(els, alone ? "tick" : f.type === "radio" ? "choice" : "many", { ...more, options: alone ? [] : els.map(optionText), value: els.filter((e) => e.checked).map(optionText).join(", ") });
       return fields.splice(at, 1)[0];
     }).filter((f) => f.label && !(SEARCH.test(f.label) && (f.type === "text" || f.type === "picker")));
+  }
+  const DAY = /^(?:mon|tues?|wed(?:nes)?|thu(?:rs)?|fri|sat(?:ur)?|sun)(?:day)?$/i;
+  const plainLook = new WeakMap();
+  const pressed = (b) => b.getAttribute("aria-pressed") === "true" || b.getAttribute("aria-checked") === "true" || !b.hasAttribute("aria-pressed") && plainLook.has(b) && b.className !== plainLook.get(b);
+  function weekOf(el) {
+    for (let box = el.parentElement, depth = 0; box && depth < 3; box = box.parentElement, depth++) {
+      const week = [...box.querySelectorAll("button")].filter((b) => DAY.test(clean(b.textContent)));
+      if (week.length > 4) return week;
+    }
+    return [el];
+  }
+  const AGREES = /\b(?:agree|accept|consent|acknowledg\w*|confirm|certify|understand|privacy|terms|policy|declare|authori[sz]e|subscribe|receive|save|remember|contact me)\b/i;
+  /** The box that holds several square boxes under one question, or null. Agreements always stay on their own. */
+  function boxesWith(el) {
+    for (let box = el.parentElement, depth = 0; box && depth < 5; box = box.parentElement, depth++) {
+      const inside = [...box.querySelectorAll(CONTROLS)];
+      if (inside.some((c) => c.type !== "checkbox")) return null;
+      if (inside.length < 2) continue;
+      return inside.every((c) => { const t = optionText(c); return t && t.length < 60 && !AGREES.test(t); }) && labelOf(inside).text ? box : null;
+    }
+    return null;
   }
   /** The name of a file that an upload box shows, when the page took the file out of the box itself. */
   function attachedNear(el) {
@@ -217,13 +315,16 @@
 
   const same = (a, b) => clean(a).toLowerCase() === clean(b).toLowerCase();
   /** The option elements of an open list. */
+  const openLists = () => [...document.querySelectorAll("[role=listbox]")].filter((x) => x.getClientRects().length);
+  let others = new Set(); // Lists of other fields that are still closing.
   const listOf = (el) => {
     const root = el.getRootNode(), id = el.getAttribute("aria-controls") || el.getAttribute("aria-owns");
-    const list = (id && root.getElementById?.(id)) || el.closest("[class*=container i]")?.querySelector("[role=listbox],[class*=menu i]") || [...document.querySelectorAll("[role=listbox]")].filter((x) => x.getClientRects().length).pop() || [...document.querySelectorAll("ul")].find((x) => x.getClientRects().length && x.querySelector("li[data-country-code]"));
+    const list = (id && root.getElementById?.(id)) || el.closest("[class*=container i]")?.querySelector("[role=listbox],[class*=menu i]") || openLists().filter((x) => !others.has(x)).pop() || [...document.querySelectorAll("ul")].find((x) => x.getClientRects().length && x.querySelector("li[data-country-code]"));
     return list ? [...list.querySelectorAll("[role=option],li[data-country-code]")].filter((o) => clean(o.textContent) && o.getAttribute("aria-disabled") !== "true") : [];
   };
   async function open(el) {
     const box = el.closest("[class*=control i]") ?? el;
+    others = new Set(el.getAttribute("aria-expanded") === "true" ? [] : openLists());
     el.focus({ preventScroll: true });
     const ready = () => { const o = listOf(el); return o.length && o; };
     if (el.getAttribute("aria-expanded") !== "true") {
@@ -243,6 +344,7 @@
     key(el, "Escape");
     el.blur();
     await wait(20);
+    if (openLists().length) await until(() => !openLists().length, 250);
   }
   /** Reads what a dropdown offers. Long lists that load while typing give nothing. */
   async function options(field) {
@@ -253,8 +355,9 @@
   }
 
   /** Puts a value in a field. Returns whether it stayed there. Fields that already have an answer are left alone. */
-  async function fill(field, value, number) {
+  async function fill(field, value, number, values) {
     if (field.phone && number) return fillPhone(field, number);
+    if (field.tags && values) return fillTags(field, values);
     const el = field.els[0];
     const now = read().find((f) => f.key === field.key);
     if (!el.isConnected || !now || now.value) return false;
@@ -296,13 +399,49 @@
       el.blur();
       return !!after?.value;
     }
-    if (field.type === "many" && el.type === "checkbox") {
-      const target = field.els[field.options.findIndex((o) => same(o, value))];
-      target?.click();
-      await wait(20);
-      return !!target?.checked;
+    if (field.type === "many") {
+      const wanted = values ?? [value], on = (x) => x.tagName === "BUTTON" ? pressed(x) : x.checked;
+      let done = 0;
+      for (const v of wanted) {
+        const target = field.els[field.options.findIndex((o) => same(o, v))];
+        if (!target || target.tagName === "BUTTON" && !DAY.test(clean(target.textContent))) continue;
+        if (!on(target)) target.click();
+        await wait(20);
+        const after = target.isConnected ? target : read().find((f) => f.key === field.key)?.els[field.options.findIndex((o) => same(o, v))];
+        done += !!after && on(after);
+      }
+      return done === wanted.length;
     }
-    return false; // Single boxes ask for consent, so they are the person's.
+    // Single boxes ask for consent, so they are the person's. Saying that a job is the present one isn't consent.
+    if (field.type === "tick" && value === "now" && /^(?:i )?(?:am )?(?:currently|still|presently)\b.{0,20}\b(?:work\w*|employed|study\w*|role|here)\b|^(?:current|present) (?:job|position|role|employer)$|^(?:i )?(?:work|study) here (?:now|currently)$/i.test(optionText(el))) {
+      el.click();
+      await wait(20);
+      return el.checked;
+    }
+    return false;
+  }
+  /** Turns each value into a tag, in the way this box wants it: after a comma, or after Enter. */
+  async function fillTags(field, values) {
+    const now = () => read().find((f) => f.key === field.key), start = now();
+    if (!start || start.value) return false;
+    const box = () => now()?.els[0];
+    const enter = (el) => ["keydown", "keypress", "keyup"].forEach((n) => el.dispatchEvent(new KeyboardEvent(n, { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true, composed: true })));
+    const ways = [async (el, v) => type(el, `${v},`), async (el, v) => (type(el, v), await wait(20), enter(el)), async (el, v) => (type(el, v), key(el, ","))];
+    let way = null, made = 0;
+    for (const v of values) {
+      for (const one of way ? [way] : ways) {
+        const el = box();
+        if (!el) return made > 0;
+        el.focus({ preventScroll: true });
+        await one(el, v);
+        if (await until(() => box() && tagsNear(box()).some((t) => same(t, v)), 250)) { way = one; made++; break; }
+        if (box()) type(box(), "");
+      }
+      if (!way) break;
+    }
+    if (!made && box()) type(box(), values.join(", ")); // It takes a plain list.
+    box()?.blur();
+    return !!now()?.value;
   }
   const choose = (option) => {
     fire(option, "pointermove", "mouseover", "pointerdown", "mousedown", "pointerup", "mouseup");
@@ -342,15 +481,18 @@
     if (!right()) await shut(c);
     return right();
   }
+  /** Whether country code and number together are the person's own. */
+  function phoneRight(el, number) {
+    const c = codeOf(el), d = digits(el.value), code = c && dialOf(c);
+    if (!number.code) return !code && d === digits(number.full);
+    if (code && code !== number.code) return false;
+    return /^\s*\+/.test(el.value) ? d === digits(number.full) : code ? d === number.national || d === `0${number.national}` : d === digits(number.full);
+  }
   /** Puts in a phone number so that country code and number together are the person's own. Otherwise the field stays empty. */
   async function fillPhone(field, number) {
     const el = field.els[0];
     const whole = !!el.closest(".iti,[class*=intl-tel]") || /^\+/.test(el.value.trim());
-    const right = () => {
-      const c = codeOf(el), d = digits(el.value), code = c && dialOf(c);
-      if (code && code !== number.code) return false;
-      return /^\s*\+/.test(el.value) ? d === digits(number.full) : code ? d === number.national || d === `0${number.national}` : d === digits(number.full);
-    };
+    const right = () => phoneRight(el, number);
     const put = async (text) => { type(el, text); await wait(60); return right(); };
     const code = codeOf(el);
     if (!number.code) return code ? false : (type(el, number.full), digits(el.value) === digits(number.full));
@@ -363,6 +505,12 @@
     type(el, "");
     return false;
   }
+  const ADDS = {
+    work: /^\W*add\s+(?:an? |another |new |more |your )*(?:work |job |professional |employment )?(?:position|experience|job|employment|employer|role|work history)s?\W*$/i,
+    education: /^\W*add\s+(?:an? |another |new |more |your )*(?:education|degree|school|qualification)s?\W*$/i,
+  };
+  /** The button that adds one more job or degree, or null. Anything that could send the form doesn't count. */
+  const adder = (kind, root = scope()) => [...all(root, "button,[role=button]")].find((b) => shown(b) && !b.disabled && !(b.type === "submit" && b.form) && ADDS[kind].test(clean(b.textContent) || clean(b.getAttribute("aria-label")))) ?? null;
   function leave(el) {
     el.dispatchEvent(new FocusEvent("blur", { bubbles: false }));
     fire(el, "focusout");
@@ -377,5 +525,5 @@
     return true;
   }
 
-  globalThis.cortexForm = { read, look, scope, options, fill, type, attach, wait, clean, codeOf, isPhone };
+  globalThis.cortexForm = { read, look, scope, options, fill, type, attach, wait, clean, codeOf, isPhone, phoneRight, adder };
 })();

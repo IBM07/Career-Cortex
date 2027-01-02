@@ -13,6 +13,17 @@ const FIELDS: { key: TextDetail; name: string; auto?: string; hint?: string }[] 
   { key: "notice", name: "Notice period", hint: "Such as 1 month" }, { key: "salary", name: "Salary you want", hint: "With currency and period, such as AED 180,000 a year" },
   { key: "heard", name: "How you usually find jobs", hint: "Such as LinkedIn" },
 ];
+const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+const TIMES = ["Flexible", "Morning", "Afternoon", "Evening"];
+
+function Ticks({ name, all, chosen, onChange }: { name: string; all: string[]; chosen: string[]; onChange: (next: string[]) => void }) {
+  return (
+    <fieldset className="ticks">
+      <legend className="field-label">{name}</legend>
+      {all.map((x) => <label key={x}><input type="checkbox" checked={chosen.includes(x)} onChange={(e) => onChange(all.filter((y) => (y === x ? e.target.checked : chosen.includes(y))))} />{x}</label>)}
+    </fieldset>
+  );
+}
 
 function Sites() {
   const [sites, setSites] = useState<string[]>([]);
@@ -151,6 +162,13 @@ function Form({ page, countries, source, onChange }: { page: DetailsPage; countr
           <option value="">Add a country</option>
           {countries.filter((c) => !now.work_countries.includes(c)).map((c) => <option key={c}>{c}</option>)}
         </select>
+      </fieldset>
+      <fieldset className="work">
+        <legend className="field-label">When you can work</legend>
+        <p className="muted">Some forms ask for this, mostly for part-time and contract work. Leave it empty to answer each time.</p>
+        <label className="hours"><span className="field-label">Hours a week</span><input className="field" type="number" min={1} max={80} inputMode="numeric" value={now.hours ?? ""} onChange={(e) => edit({ hours: e.target.value })} /></label>
+        <Ticks name="Days" all={DAYS} chosen={now.days ?? []} onChange={(days) => edit({ days })} />
+        <Ticks name="Times of day" all={TIMES} chosen={now.times ?? []} onChange={(times) => edit({ times })} />
       </fieldset>
       {state.error && <p className="progress is-bad" role="alert">{state.error}</p>}
       <div className="sheet-actions"><button className="btn btn-red" disabled={state.busy || state.saved}>{state.busy ? "Saving" : state.saved ? "Saved" : "Save my details"}</button></div>

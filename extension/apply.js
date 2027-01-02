@@ -2,7 +2,7 @@
 (() => {
   if (globalThis.cortexApply) return;
   globalThis.cortexApply = true;
-  const { read, look, options, fill, attach, wait, clean, codeOf } = globalThis.cortexForm;
+  const { read, look, options, fill, attach, wait, clean, codeOf, phoneRight, adder } = globalThis.cortexForm;
   const DONE = /thank(?:s| you)[^.!]{0,40}\b(?:for (?:applying|your application|submitting)|application)|application (?:has been |was |is )?(?:successfully )?(?:submitted|received|sent|complete)|we(?:'ve| have) received your application|successfully (?:submitted|applied)/i;
   const ask = async (type, more = {}) => {
     const got = await chrome.runtime.sendMessage({ type, ...more });
@@ -14,20 +14,28 @@
   /** key: {field, state: "filled" | "check" | "left" | "waiting", value, why} */
   const items = new Map(), touched = new Set(), events = [];
   const id = [...crypto.getRandomValues(new Uint8Array(10))].map((b) => b.toString(16).padStart(2, "0")).join("");
-  let filling = false, which = "", started = false, busy = false, job = null, info = "", error = "", applied = false, had = false, sent = false, tried = "", pressed = false, seen = null, places = [], offer = "", watching = 0;
+  let filling = false, which = "", started = false, busy = false, job = null, info = "", error = "", applied = false, had = false, sent = false, tried = "", pressed = false, seen = null, places = [], watching = 0, retry = null, asking = null, warned = false;
+  const rows = new Map(), have = {}, added = {}; // Fields that belong to one job or degree, how many of those the resume has, and how often a row was added.
+  const offers = new Map(), refused = new Map();
 
   const now = () => new Map(read().map((f) => [f.key, f]));
   const number = (t) => t.replace(/\D/g, "");
   const sameValue = (field, a, b) => clean(a) === clean(b) || !!field.phone && number(b) !== "" && number(a).endsWith(number(b).slice(-8));
   /** Runs something that changes the page, so that it isn't taken for the person doing it. */
-  async function quietly(action) {
-    filling = true;
-    try {
-      return await action();
-    } finally {
-      await wait(10);
-      filling = false;
-    }
+  let line = Promise.resolve();
+  function quietly(action) {
+    // One change at a time, because opening one list closes another.
+    const mine = line.then(async () => {
+      filling = true;
+      try {
+        return await action();
+      } finally {
+        await wait(10);
+        filling = false;
+      }
+    });
+    line = mine.catch(() => {});
+    return mine;
   }
 
   async function settle(key, answer) {
@@ -41,14 +49,15 @@
       item.resume = true;
       return;
     }
-    if (!await quietly(() => fill(item.field, answer.value, answer.phone))) {
+    if (!await quietly(() => fill(item.field, answer.value, answer.phone, answer.values))) {
       item.why = !answer.phone ? "It couldn't be filled in here" : answer.phone.code ? "The country code couldn't be set, so check both parts" : "Add the country code to your phone number in Your details, such as +971";
       return;
     }
     item.phone = answer.phone;
     item.wanted = answer.value;
     item.value = item.good = now().get(key)?.value ?? answer.value;
-    item.state = ["draft", "picked"].includes(answer.source) ? "check" : "filled";
+    item.state = ["draft", "picked", "worked", "proof"].includes(answer.source) ? "check" : "filled";
+    if (item.state === "check") warned = false;
     if (item.state === "check") mark(item.field.els[0]);
   }
   function mark(el) {
@@ -81,15 +90,16 @@
   async function guard() {
     while (watching > performance.now()) {
       await wait(700);
-      if (busy || applied) continue;
+      if (applied) continue;
       const fields = now(), before = events.length;
       for (const [key, x] of items) {
         const f = fields.get(key);
-        if (!f || !["text", "long"].includes(f.type) || !["filled", "check"].includes(x.state) || !x.wanted || touched.has(key) || sameValue(f, x.good, f.value)) continue;
+        if (!f || !["text", "long"].includes(f.type) || !["filled", "check"].includes(x.state) || !x.wanted || f.tags || touched.has(key) || (x.phone ? phoneRight(f.els[0], x.phone) : sameValue(f, x.good, f.value))) continue;
         if ((x.restored ?? 0) >= 3) continue;
         x.restored = (x.restored ?? 0) + 1;
         events.push({ field: f.label, what: "The site replaced this answer", put_back: x.restored });
         await quietly(async () => {
+          if (touched.has(key) || !f.els[0].isConnected) return;
           cortexForm.type(f.els[0], "");
           await fill({ ...f, value: "" }, x.wanted, x.phone);
         });
@@ -107,8 +117,19 @@
       if (!seen.form && !(pressed && fields.some((f) => !["file", "tick"].includes(f.type)) && !seen.login)) return void draw();
     }
     await fillPlaces();
-    const fresh = fields.filter((f) => !items.has(f.key));
-    if (!fresh.length) return;
+    const live = new Set(fields.map((f) => f.key));
+    for (const [key, x] of items) if (!live.has(key)) x.gone = true;
+    const fresh = fields.filter((f) => {
+      const x = items.get(f.key);
+      if (!x) return true;
+      if (!x.gone) return false;
+      x.gone = false;
+      // A later step can ask something under the same name.
+      const moved = (x.field.heads ?? []).join() !== (f.heads ?? []).join();
+      if (moved) touched.delete(f.key);
+      return !f.value && !touched.has(f.key) && x.field.els[0] !== f.els[0] && (moved || (x.again = (x.again ?? 0) + 1) < 3);
+    });
+    if (!fresh.length) return void (had && grow());
     busy = true;
     had = true;
     error = "";
@@ -119,7 +140,9 @@
       }
       draw();
       const open = fresh.filter((f) => !f.value);
-      const got = await ask("answers", { page: page(), fields: open.map(({ els, ...f }) => f) });
+      const got = await ask("answers", { page: page(), fields: open.map(({ els, ...f }) => f), seen: partsSeen() });
+      for (const [key, place] of Object.entries(got.rows ?? {})) rows.set(key, place);
+      Object.assign(have, got.have);
       job = got.job;
       info = got.no_ai ? "This company doesn't accept answers written by AI, so nothing was drafted." : "";
       which = got.resume?.made_for_job ? "Your resume for this job is attached." : "Your main resume is attached.";
@@ -142,12 +165,34 @@
       error = e.message;
       for (const [key, x] of items) if (x.state === "new") items.delete(key);
       tried = error;
+      retry = () => { tried = ""; return scan(); };
     }
     for (const x of items.values()) if (x.state === "waiting" || x.state === "new") Object.assign(x, { state: "left", why: x.why || "Yours to answer" });
     busy = false;
     remember();
     draw();
     void report();
+    if (!error) void grow();
+  }
+  const partsSeen = () => {
+    const seen = {};
+    for (const [kind, part] of rows.values()) (seen[kind] ??= new Set()).add(part);
+    return Object.fromEntries(Object.entries(seen).map(([k, v]) => [k, [...v]]));
+  };
+  /** Adds a row for each further job or degree in the resume. Stops as soon as the person changes one themselves. */
+  async function grow() {
+    if (busy || applied || !had) return;
+    const live = now();
+    for (const [kind, main, button] of [["jobs", ["title", "company"], "work"], ["education", ["school", "degree"], "education"]]) {
+      const mineNow = [...live.keys()].filter((key) => rows.get(key)?.[0] === kind), count = Math.max(0, ...main.map((m) => mineNow.filter((key) => rows.get(key)[1] === m).length));
+      if (!have[kind] || count >= have[kind] || (added[kind] ?? 0) >= have[kind] || mineNow.some((key) => touched.has(key)) || mineNow.some((key) => main.includes(rows.get(key)[1]) && !live.get(key).value)) continue;
+      const press = adder(button);
+      if (!press) continue;
+      added[kind] = (added[kind] ?? 0) + 1;
+      await quietly(async () => { press.click(); await wait(150); });
+      if (now().size <= live.size) added[kind] = 99; // It did something else, so it isn't pressed again.
+      return lookAgain();
+    }
   }
 
   // Fields the person pointed at, because they couldn't be read.
@@ -211,7 +256,7 @@
     await ask("report", { id, report: {
       host: location.host, path: location.pathname, version: chrome.runtime.getManifest().version, from_list: !!job, clicked: pressed,
       status: status ?? (applied ? "applied" : error ? `error: ${error}` : had ? "filled in" : s.login ? "asks to log in" : s.account ? "account page" : "no form found"),
-      signs: s.kinds, popup: s.popup, no_ai: !!info, events: events.slice(-60),
+      signs: s.kinds, popup: s.popup, no_ai: !!info, events: events.slice(-60), rows_added: { ...added },
       fields: [...items].map(([key, x]) => ({ label: x.field.label, type: x.field.type, required: x.field.required, hint: x.field.hint, options: x.field.options.slice(0, 12), option_count: x.field.options.length, state: x.state, source: x.source ?? (x.own ? "already there" : null), why: x.why, still_there: live.has(key), changed_by_person: touched.has(key), put_back: x.restored ?? 0,
         ...((x.state === "left" || x.restored || x.phone || x.field.type === "file") && x.field.els[0].isConnected && { html: bare(x.field.els[0]) }) })),
       unread: [...document.querySelectorAll("input:not([type=hidden]),select,textarea,[role=combobox],[contenteditable=true]")].filter((el) => el.getClientRects().length && ![...live.values()].some((f) => f.els.includes(el))).slice(0, 15).map(bare),
@@ -220,14 +265,22 @@
 
   async function checkSent() {
     if (!sent || applied || busy || look().form || !DONE.test(document.body.innerText.slice(0, 3000))) return;
+    had = true;
+    await markApplied();
+  }
+  /** Marks the job as applied. If it isn't known which job this is, the person is asked. */
+  async function markApplied(job) {
+    error = "";
+    retry = null;
     try {
-      await ask("applied");
+      const got = await ask("applied", { page: page(), job });
+      if (got.jobs?.length === 1 && got.jobs[0].applied) asking = null;
+      else asking = got.jobs ?? null;
       applied = true;
-      had = true;
-      error = "";
       void report();
     } catch (e) {
       error = e.message;
+      retry = () => markApplied(job);
     }
     draw();
   }
@@ -250,9 +303,13 @@
     ul { list-style: none; margin: 0; padding: 0; } li { border-top: 1px solid #d5d9df; }
     button { font: inherit; color: inherit; cursor: pointer; background: none; border: 1px solid #7b828d; border-radius: 2px; padding: 6px 12px; min-height: 34px; font-weight: 600; }
     button.go { display: block; width: 100%; border: 0; padding: 7px 0; text-align: left; font-weight: 400; overflow-wrap: anywhere; } button.go b { display: block; font-weight: 600; } button.go:hover b { text-decoration: underline; }
-    button:focus-visible, input:focus-visible { outline: 2px solid #c8102e; outline-offset: 2px; } .row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; } .offer { margin: 10px 0 4px; padding: 8px 10px 10px; border: 1px solid #14181f; } .offer p { margin: 0; } .offer .row { margin-top: 8px; } .stack { flex-direction: column; gap: 3px; } .text { font: inherit; width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid #7b828d; border-radius: 2px; background: #fff; color: inherit; } .red { background: #c8102e; border-color: #c8102e; color: #fff; }
+    button:focus-visible, input:focus-visible { outline: 2px solid #c8102e; outline-offset: 2px; } .row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; } .offer { margin: 10px 0 4px; padding: 8px 10px 10px; border: 1px solid #14181f; } .offer p { margin: 0; } .offer .row { margin-top: 8px; } .keep { display: flex; align-items: center; gap: 6px; padding: 7px 0; } .keep p { flex: 1; margin: 0; overflow-wrap: anywhere; min-width: 0; } .keep b { display: block; } .small { padding: 3px 9px; min-height: 30px; } .acts { display: flex; gap: 6px; margin: 0 0 8px; }
+    .w { position: fixed; inset: 0; z-index: 2147483647; display: flex; align-items: center; justify-content: center; padding: 16px; box-sizing: border-box; background: rgb(20 24 31 / .55); font: 15px/1.5 "Segoe UI", system-ui, sans-serif; color: #14181f; text-align: left; } .w[hidden] { display: none; }
+    .w > div { width: min(520px, 100%); max-height: min(84vh, 680px); overflow-y: auto; box-sizing: border-box; padding: 20px 22px; background: #fbfcfd; border: 1px solid #14181f; border-top: 6px solid #c8102e; border-radius: 2px; } .w h2 { margin: 0; font-size: 20px; line-height: 1.25; } .w h3 { margin: 16px 0 4px; font-size: 15px; } .w .go span { white-space: pre-wrap; }
+    .framed .w { position: absolute; inset: 0; align-items: flex-start; }
+    .stack { flex-direction: column; gap: 3px; } .text { font: inherit; width: 100%; box-sizing: border-box; padding: 6px 8px; border: 1px solid #7b828d; border-radius: 2px; background: #fff; color: inherit; } .red { background: #c8102e; border-color: #c8102e; color: #fff; }
     label { display: flex; gap: 8px; padding: 7px 0; overflow-wrap: anywhere; } label input[type=checkbox] { flex: none; width: 18px; height: 18px; margin: 1px 0 0; accent-color: #c8102e; }
-  </style><div class="${framed ? "framed" : ""}"><section class="p" aria-label="Career Cortex"><header><button type="button" class="grip" aria-label="Move this panel. Drag it, or use the arrow keys." title="Drag to move">⠿</button><span></span><button type="button" class="fold" aria-expanded="true">Hide</button></header><div class="in" aria-live="polite"></div></section></div>`;
+  </style><div class="${framed ? "framed" : ""}"><section class="p" aria-label="Career Cortex"><header><button type="button" class="grip" aria-label="Move this panel. Drag it, or use the arrow keys." title="Drag to move">⠿</button><span></span><button type="button" class="fold" aria-expanded="true">Hide</button></header><div class="in" aria-live="polite"></div></section><div class="w" hidden></div></div>`;
   const box = root.querySelector(".p"), body = root.querySelector(".in"), fold = root.querySelector(".fold");
   fold.onclick = () => {
     const shut = box.classList.toggle("shut");
@@ -305,14 +362,42 @@
   function list(title, rows) {
     if (!rows.length) return [];
     const ul = el("ul");
-    for (const [, x] of rows) {
+    for (const [key, x] of rows) {
       const b = el("button", "", { type: "button", className: "go", onclick: () => jump(x.field) });
       b.append(el("b", x.field.label.slice(0, 110) + (x.field.required ? " *" : "")), el("span", x.state === "left" ? x.why : x.value.slice(0, 90) + (x.why ? ` (${x.why})` : ""), { className: "dim" }));
       const li = el("li");
       li.append(b);
+      if (x.source === "draft" || x.state === "check" && /^(?:text|long)$/.test(x.field.type)) {
+        const acts = el("div", "", { className: "acts" });
+        acts.append(el("button", "Copy", { type: "button", className: "small", onclick: (e) => copy(x.value, e.target) }), el("button", "Clear", { type: "button", className: "small", onclick: () => clear(key, x) }));
+        for (const a of acts.children) a.setAttribute("aria-label", `${a.textContent} the answer to ${x.field.label.slice(0, 80)}`);
+        li.append(acts);
+      }
       ul.append(li);
     }
     return [el("h2", `${title} (${rows.length})`), ul];
+  }
+  async function copy(text, button) {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const box = el("textarea", "", { value: text });
+      root.append(box);
+      box.select();
+      document.execCommand("copy");
+      box.remove();
+    }
+    button.textContent = "Copied";
+    setTimeout(() => { button.textContent = "Copy"; }, 1500);
+  }
+  async function clear(key, x) {
+    const f = now().get(key);
+    if (!f) return;
+    touched.add(key);
+    await quietly(() => cortexForm.type(f.els[0], ""));
+    Object.assign(x, { state: "left", source: "cleared", why: "You cleared this", value: "" });
+    remember();
+    draw();
   }
   function jump(field) {
     const f = now().get(field.key) ?? field;
@@ -343,14 +428,24 @@
       if (x.state === "left" && live.value) Object.assign(x, { state: "filled", value: live.value, why: "", own: true });
       else if (["filled", "check"].includes(x.state) && live.value && !x.resume) x.value = live.value;
       else if (["filled", "check"].includes(x.state) && !live.value) Object.assign(x, { state: "left", why: "This is empty now" });
+      x.wrong = !!x.phone && !!live.value && !touched.has(key) && !phoneRight(live.els[0], x.phone);
     }
-    const all = [...items].filter(([, x]) => x.state !== "new"), of = (s) => all.filter(([, x]) => x.state === s);
-    root.querySelector("header span").textContent = applied ? "Marked as applied" : busy ? "Filling in the form" : had ? "Check, then submit" : "Waiting for the form";
+    // Only what is on the page now. Earlier steps of the form are done.
+    const all = [...items].filter(([key, x]) => x.state !== "new" && (fields.has(key) || busy)), of = (s) => all.filter(([, x]) => x.state === s);
+    root.querySelector("header span").textContent = applied ? asking ? "Application sent" : "Marked as applied" : busy ? "Filling in the form" : had ? "Check, then submit" : "Waiting for the form";
     if (error) out.append(el("p", error, { className: "bad" }));
-    if (applied) return out.append(el("p", "It's in your applied list in Career Cortex."));
-    if (error && !busy) {
+    if (applied) return out.append(...sentView());
+    if (error && retry && !busy) {
       const row = el("div", "", { className: "row" });
-      row.append(el("button", "Try again", { type: "button", onclick: () => { tried = ""; void scan(); } }));
+      row.append(el("button", "Try again", { type: "button", onclick: async (e) => {
+        const again = retry, was = error;
+        e.target.textContent = "Trying again…";
+        e.target.disabled = true;
+        await wait(300); // Long enough to see that something happened.
+        await again();
+        if (error === was) error = `${was} It still didn't work.`;
+        draw();
+      } }));
       out.append(row);
     }
     if (pointing && !busy) return out.append(...pointer());
@@ -361,35 +456,85 @@
     if ([...items.values()].some((x) => x.resume && x.state === "filled")) out.append(el("p", which));
     if (info) out.append(el("p", info));
     if (!had) return void out.append(el("p", seen?.login ? "This page asks you to log in. Do that first, and the form is filled in after it opens." : seen?.account ? "This looks like an account or profile page, not an application. It's yours to fill in or skip." : "Press Apply on this page to open the form. It's filled in when it opens."));
-    if (offer && fields.get(offer)?.value && !busy) {
-      const f = fields.get(offer), line = el("div", "", { className: "offer" }), row = el("div", "", { className: "row" });
-      line.append(el("p", `Keep your answer to "${f.label.slice(0, 80)}" for next time?`), row);
-      row.append(el("button", "Keep it", { type: "button", className: "red", onclick: () => keep([f]) }), el("button", "No", { type: "button", onclick: () => { offer = ""; draw(); } }));
-      out.append(line);
-    }
+    if (offers.size) out.append(offerView());
     if (of("waiting").length) out.append(el("p", `Ollama is working on ${of("waiting").length} more.`, { className: "dim" }));
     const left = of("left");
     const kept = places.filter((p) => p.done);
     for (const p of kept) if (p.state !== "filled") left.push([p.selector, placeRow(p)]);
-    out.append(...list("Written or chosen by AI. Check these", of("check")), ...list("Left for you", [...left.filter(([, x]) => x.field.required), ...left.filter(([, x]) => !x.field.required)]), ...list("Filled in", [...of("filled"), ...kept.filter((p) => p.state === "filled").map((p) => [p.selector, placeRow(p)])]));
+    const wrong = of("filled").filter(([, x]) => x.wrong).map(([key, x]) => [key, { ...x, state: "left", why: `This shows ${x.value}, which isn't the number in Your details. Correct it here` }]);
+    left.push(...wrong);
+    out.append(...list("Check these. AI wrote or chose them", of("check")), ...list("Left for you", [...left.filter(([, x]) => x.field.required), ...left.filter(([, x]) => !x.field.required)]), ...list("Filled in", [...of("filled").filter(([, x]) => !x.wrong), ...kept.filter((p) => p.state === "filled").map((p) => [p.selector, placeRow(p)])]));
     if (!all.length || busy) return;
     {
       const row = el("div", "", { className: "row" });
-      row.append(el("button", "Remember my answers", { type: "button", onclick: () => { choosing = true; offer = ""; note = ""; draw(); body.querySelector("input")?.focus(); } }), el("button", "Add a field", { type: "button", onclick: () => { pointing = {}; note = ""; draw(); } }));
-      if (job) row.append(el("button", "Mark as applied", { type: "button", onclick: async () => { try { await ask("applied"); applied = true; void report(); } catch (e) { error = e.message; } draw(); } }));
+      row.append(el("button", "Remember my answers", { type: "button", onclick: () => { choosing = true; note = ""; draw(); body.querySelector("input")?.focus(); } }), el("button", "Add a field", { type: "button", onclick: () => { pointing = {}; note = ""; draw(); } }));
+      if (job) row.append(el("button", "Mark as applied", { type: "button", onclick: () => markApplied() }));
       out.append(row);
     }
     if (note) out.append(el("p", note));
   }
   const placeRow = (p) => ({ field: { key: p.selector, label: p.label, els: [p.el] }, state: p.state, value: p.value, why: p.why });
   /** Whether an answer is the person's to keep. Consent, files and passwords never are, and contact details are in Your details already. */
-  const canKeep = (f) => !!f?.value && !["file", "tick"].includes(f.type) && !/\bi (?:agree|accept|consent|acknowledge|confirm|have read)\b|privacy (?:policy|notice)|terms (?:of|and)|verification|one.?time|security code/i.test(f.label) && !f.phone && !/^(?:(?:first|last|full|legal|given|family|sur|preferred)\s?)*name$|^e-?mail/i.test(f.label) && !f.els.some((e) => e.type === "password");
+  const canKeep = (f) => !!f?.value && !f.tags && !rows.has(f.key) && !["file", "tick"].includes(f.type) && !/\bi (?:agree|accept|consent|acknowledge|confirm|have read)\b|privacy (?:policy|notice)|terms (?:of|and)|verification|one.?time|security code/i.test(f.label) && !f.phone && !/^(?:(?:first|last|full|legal|given|family|sur|preferred)\s?)*name$|^e-?mail/i.test(f.label) && !f.els?.some((e) => e.type === "password");
+  /** Every changed answer waits here until the person decides, and can be taken back after keeping it. */
+  function offerView() {
+    const waiting = [...offers].filter(([, o]) => !o.kept), box = el("div", "", { className: "offer" });
+    if (waiting.length) box.append(el("b", waiting.length > 1 ? `Keep these ${waiting.length} answers for next time?` : "Keep this answer for next time?"));
+    for (const [key, o] of offers) {
+      const line = el("div", "", { className: "keep" }), text = el("p");
+      text.append(el("b", (o.kept ? "Kept: " : "") + o.field.label.slice(0, 80)), el("span", o.failed ?? o.field.value.slice(0, 80), { className: o.failed ? "bad" : "dim" }));
+      line.append(text);
+      const add = (label, className, onclick) => { const b = el("button", label, { type: "button", className: `small ${className}`, onclick }); b.setAttribute("aria-label", `${label}: ${o.field.label.slice(0, 80)}`); line.append(b); };
+      if (o.kept) o.token && add("Undo", "", () => undo(key));
+      else {
+        add("Keep it", "red", () => keepOne(key));
+        add("No", "", () => { refused.set(key, o.field.value); offers.delete(key); draw(); });
+      }
+      box.append(line);
+    }
+    if (waiting.length > 1) box.append(el("button", "Keep all", { type: "button", className: "small", onclick: async () => { for (const [key] of waiting) await keepOne(key); } }));
+    return box;
+  }
+  async function keepOne(key) {
+    const o = offers.get(key);
+    if (!o || o.kept) return;
+    try {
+      const got = await ask("remember", { page: page(), answers: [{ ...o.field, els: undefined }] });
+      if (got.kept) Object.assign(o, { kept: true, token: got.undo, failed: undefined });
+      else o.failed = "This can't be kept: it isn't clear what it asks, or which company or country it's about.";
+    } catch (e) {
+      o.failed = e.message;
+    }
+    for (const [k] of [...offers].filter(([, x]) => x.kept).slice(0, -4)) offers.delete(k); // The last few can be undone here, the rest in Your details.
+    draw();
+  }
+  async function undo(key) {
+    const o = offers.get(key);
+    try {
+      await ask("undo", { token: o.token });
+      if (o.several) offers.delete(key);
+      else Object.assign(o, { kept: false, token: null });
+    } catch (e) {
+      Object.assign(o, { token: null, failed: e.message });
+    }
+    draw();
+  }
+  /** What the panel says after the form was sent. */
+  function sentView() {
+    if (!asking) return [el("p", "It's in your applied list in Career Cortex.")];
+    if (!asking.length) return [el("p", "This job isn't in your list in Career Cortex, so there was nothing to mark.")];
+    const one = asking.length === 1, row = el("div", "", { className: "row" });
+    const name = (j) => `${j.title}${j.company ? ` at ${j.company}` : ""}`;
+    row.append(...asking.map((j) => el("button", one ? "Yes" : name(j), { type: "button", className: one ? "red" : "", onclick: () => markApplied(j.id) })), el("button", one ? "No" : "None of these", { type: "button", onclick: () => { asking = []; draw(); } }));
+    return [el("p", one ? `Was this ${name(asking[0])}? Then it's marked as applied.` : "Which job was this? It's then marked as applied."), row];
+  }
   async function keep(list, place) {
     const answers = list.map(({ els, ...f }) => ({ ...f, options: items.get(f.key)?.field.options ?? f.options }));
-    offer = "";
+    for (const { key } of answers) offers.delete(key);
     try {
-      const { kept, in_details: moved } = answers.length || place ? await ask("remember", { page: page(), answers, place }) : { kept: 0 };
+      const { kept, in_details: moved, undo: token } = answers.length || place ? await ask("remember", { page: page(), answers, place }) : { kept: 0 };
       note = kept < answers.length ? `${kept} kept. The rest have no clear question, or depend on a company or country the app doesn't know.` : moved ? `${kept} kept, ${moved} of them in Your details.` : `${kept} kept. You can change them in Your details.`;
+      if (kept && token) offers.set(`several ${token}`, { kept: true, several: true, token, field: { label: place?.label ?? (kept === 1 ? answers[0].label : `${kept} answers`), value: place?.value ?? (kept === 1 ? answers[0].value : "") } });
     } catch (e) {
       note = e.message;
     }
@@ -454,7 +599,10 @@
   const remember = () => { last = new Map([...now()].map(([key, f]) => [key, f.value])); };
   const mine = (key) => {
     touched.add(key);
-    if (canKeep(now().get(key))) offer = key;
+    const f = now().get(key);
+    if (!canKeep(f)) return void (offers.get(key)?.kept || offers.delete(key));
+    if (refused.get(key) === f.value) return;
+    offers.set(key, { field: { ...f, els: undefined, options: items.get(key)?.field.options?.length ? items.get(key).field.options : f.options } });
   };
   const fromPage = (e) => !filling && e.isTrusted && started && !e.composedPath().includes(host);
   document.addEventListener("input", (e) => {
@@ -482,12 +630,88 @@
   document.addEventListener("click", after, true);
   document.addEventListener("drop", () => started && watch(), true);
 
+  // People can come to trust this too much and send a form they never read. The first press of Submit therefore shows what to check.
+  // It never sends anything itself: the next press of Submit goes through as usual.
+  const SENDS = /\b(?:submit|send|apply|finish|enviar|postular\w*|candidatar\w*|absenden|abschicken|bewerben|envoyer|postuler|soumettre|inviare?|candidati|verzend\w*|verstuur|solliciteer\w*)\b/i;
+  const STEPS = /\b(?:next|continue|back|previous|filter|search|code|coupon|link|upload|attach|autofill|resume parser|feedback|message|another|add|linkedin|indeed|google|siguiente|weiter|suivant|avanti|volgende|próximo)\b|^(?:save|review)\b(?!.*\bsubmit)/i;
+  const warnBox = root.querySelector(".w");
+  const saysSend = (b) => { const t = clean(b.textContent || b.value || b.getAttribute("aria-label")); return t.length < 60 && SENDS.test(t) && !STEPS.test(t); };
+  function holdBack(e) {
+    if (warned || applied || !had || !e.isTrusted || e.composedPath().includes(host)) return;
+    try {
+      const fields = now();
+      if (![...fields.keys()].some((key) => items.has(key))) return;
+      if (e.type === "submit") {
+        const by = e.submitter, t = clean(by?.textContent || by?.value || "");
+        if (![...fields.values()].some((f) => e.target.contains(f.els[0])) || t && STEPS.test(t)) return;
+      } else {
+        const b = e.composedPath().find((n) => n.matches?.("button,input[type=submit],input[type=button],[role=button],a"));
+        if (!b || b.disabled || b.getAttribute("aria-disabled") === "true" || !saysSend(b)) return;
+      }
+      showWarning(fields, e);
+      warned = true;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      events.push({ field: "", what: "Warning shown before sending" });
+      void report();
+    } catch {
+      warned = true; // Never in the way: if this can't be shown, the form works as usual.
+      warnBox.hidden = true;
+    }
+  }
+  addEventListener("click", holdBack, true);
+  addEventListener("submit", holdBack, true);
+  function showWarning(fields, e) {
+    const back = document.activeElement, box = el("div"), ai = [...items].filter(([key, x]) => x.state === "check" && x.value && !touched.has(key)), wrong = [...items].filter(([key, x]) => x.wrong && fields.has(key));
+    const empty = [...fields.values()].filter((f) => f.required && !f.value && !rows.has(f.key));
+    const close = (to) => { warnBox.hidden = true; warnBox.replaceChildren(); (to ?? back)?.focus?.({ preventScroll: !to }); };
+    const part = (title, list) => {
+      if (!list.length) return;
+      const ul = el("ul");
+      for (const [key, label, text] of list.slice(0, 12)) {
+        const li = el("li"), b = el("button", "", { type: "button", className: "go", onclick: () => { close(); const f = now().get(key); if (f) jump(f); } });
+        b.append(el("b", label.slice(0, 140)), el("span", text.slice(0, 600), { className: "dim" }));
+        li.append(b);
+        ul.append(li);
+      }
+      box.append(el("h3", `${title} (${list.length})`), ul);
+    };
+    const title = el("h2", ai.length ? "Read this before you send it" : "Is everything correct?", { id: "w-title" });
+    box.append(title, el("p", ai.length ? "AI can be wrong, and the company will take these as your own words. You can't change them after you send the form." : "You can't change your answers after you send the form."));
+    if (busy) box.append(el("p", "Ollama is still working on some answers.", { className: "bad" }));
+    part("AI wrote or chose", ai.map(([key, x]) => [key, x.field.label, x.value]));
+    part("Not the number in Your details", wrong.map(([key, x]) => [key, x.field.label, x.value]));
+    part("Required and still empty", empty.map((f) => [f.key, f.label, "Nothing here yet"]));
+    const row = el("div", "", { className: "row" }), first = el("button", "Go back and check", { type: "button", onclick: () => { const f = ai.map(([key]) => fields.get(key)).find(Boolean) ?? empty[0]; close(); if (f) jump(f); } });
+    row.append(first, el("button", "I've checked it", { type: "button", className: "red", onclick: () => { close(); note = "Now press the form's own button again to send it."; draw(); } }));
+    box.append(row, el("p", "Nothing has been sent yet. After this, press the form's own button again. This message won't come back.", { className: "dim" }));
+    box.setAttribute("role", "alertdialog");
+    box.setAttribute("aria-modal", "true");
+    box.setAttribute("aria-labelledby", "w-title");
+    box.onkeydown = (k) => {
+      if (k.key === "Escape") return close();
+      if (k.key !== "Tab") return;
+      const all = [...box.querySelectorAll("button")], at = all.indexOf(root.activeElement);
+      if (k.shiftKey ? at <= 0 : at === all.length - 1) { k.preventDefault(); all.at(k.shiftKey ? -1 : 0).focus(); }
+    };
+    if (!host.isConnected) draw();
+    warnBox.replaceChildren(box);
+    warnBox.hidden = false;
+    if (framed) box.style.marginTop = `${Math.max(0, (e.clientY || innerHeight) + scrollY - 420)}px`;
+    first.focus();
+    if (framed) first.scrollIntoView({ block: "center" });
+    if (!box.getClientRects().length) throw new Error("It can't be seen");
+  }
+
   let timer = 0;
   const lookAgain = () => {
     timer ||= setTimeout(() => { timer = 0; if (!error || error !== tried) void scan(); void checkSent(); }, 500);
   };
   function start() {
     started = true;
+    // A tab that was open during an update still has the earlier panel. Only this one shows.
+    host.dataset.run = id;
+    document.documentElement.append(el("style", `#career-cortex:not([data-run="${id}"]){display:none!important}`));
     new MutationObserver((list) => list.some((m) => !host.contains(m.target)) && lookAgain()).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden", "open", "aria-hidden", "aria-modal", "class", "style", "disabled"] });
     document.addEventListener("submit", () => { sent = true; }, true);
     document.addEventListener("click", (e) => { if (e.isTrusted && /submit|apply|send/i.test(clean(e.target.closest?.("button,input[type=submit]")?.textContent || e.target.value))) sent = true; }, true);

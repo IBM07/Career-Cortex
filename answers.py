@@ -1,6 +1,8 @@
 """Works out what to put in an application form. Anything not known for certain is left to the person."""
 import re
+from datetime import date, timedelta
 
+import form_rows
 import llm
 import phones
 from places import COUNTRIES, find_places
@@ -10,7 +12,9 @@ from skills import canonical, find_skills
 
 # What the person can tell the app about themselves. Every one is optional.
 DETAILS = ("first_name", "last_name", "preferred_name", "email", "phone", "city", "country", "linkedin", "github", "website",
-           "employer", "job_title", "notice", "salary", "relocate", "heard")
+           "employer", "job_title", "notice", "salary", "relocate", "heard", "hours")
+DAYS = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+TIMES = ("Flexible", "Morning", "Afternoon", "Evening")
 TYPES = ("text", "long", "choice", "many", "picker", "file", "tick")
 
 CONSENT = re.compile(r"(?i)\b(?:consent|acknowledg\w*|attest\w*|certify|privacy (?:notice|policy|statement)|terms (?:of|and)|data (?:protection|retention|transfer)|arbitration)\b|\bi (?:have read|agree|confirm|understand|accept|declare)\b|\b(?:please|by \w+ing[^.]*) (?:confirm|i confirm)\b|\b(?:i|you) agree (?:to|that|with)\b|read and agree|true and (?:accurate|complete|correct)")
@@ -50,8 +54,8 @@ BASICS = [(key, re.compile(f"(?i){p}")) for key, p in [
     ("email", r"^(?:what(?:'s| is) )?(?:your )?(?:personal |preferred |contact )?e-?mail(?: address)?\b[^.]{0,20}$"),
     ("phone", r"^.{0,24}\b(?:phone|mobile|telephone|cell)(?: (?:phone|number|no\.?))*\b.{0,32}$"),
     ("linkedin", r"linked ?in"), ("github", r"\bgit ?hub\b"), ("website", r"\b(?:portfolio|personal (?:web)?site|website)\b(?!.*password)"),
-    ("heard", r"how did you (?:first |initially |come to )?(?:hear|learn|know|find out|come across|discover|find)|where did you (?:first )?(?:hear|find|see|learn)|^source$"),
-    ("notice", r"notice period|^what (?:is|could be|would be) your (?:earliest|desired|possible|preferred|/| )*start(?:ing)? date|^when (?:is|could|can|would) (?:be )?(?:your|you)\b[^.]*\bstart|^(?:earliest|desired|available) start(?:ing)? date|how soon[^.]*\bstart"),
+    ("heard", r"how did you (?:first |initially |come to )?(?:hear|learn|know|find out|come across|discover|find)|where did you (?:first )?(?:hear|find|see|learn)|^source$|^¿?c[óo]mo (?:nos |has |te |se )?(?:\w+ )?(?:conoci\w*|llegado a|enteraste|enter[óo]|supiste|encontraste)|^comment (?:avez-vous|as-tu) (?:entendu|connu|d[ée]couvert)|^wie (?:haben sie|hast du) .*(?:erfahren|gefunden|aufmerksam)"),
+    ("notice", r"notice period|^what (?:is|could be|would be) your (?:earliest|desired|possible|preferred|/| )*start(?:ing)? date|^when (?:is|could|can|would) (?:be )?(?:your|you)\b[^.]*\bstart|^(?:earliest|desired|available|preferred|possible|expected|planned) start(?:ing)? date|how soon[^.]*\bstart"),
     ("employer", r"^(?:what is )?(?:the )?(?:name of )?(?:your )?(?:current|present|most recent)(?: or (?:most recent|previous|last)| / most recent)? (?:company|employer)(?:/(?:company|employer))?(?: name)?\??$"),
     ("job_title", r"^(?:current|present|most recent)(?: or (?:most recent|previous|last)| / most recent)? (?:job )?(?:title|role|position)\??$"),
     ("relocate", r"\b(?:open|willing|able|prepared|like|happy)\b[^.]*\brelocat\w*|^relocat\w*\??$"),
@@ -234,11 +238,100 @@ def _zone(label, field, details):
     return {"value": f"UTC{offset}" if offset else city.replace("_", " "), "source": "details"} if field["type"] == "text" else None
 
 
+def start_date(notice, today=None):
+    """The first day someone with this notice period could start, or None if it isn't clear."""
+    text, today = (notice or "").lower(), today or date.today()
+    if re.search(r"immediate|right away|straight away|\bnone\b|no notice|\basap\b", text):
+        return today
+    m = re.search(r"\b(\d{1,3}|an?|one|two|three|four|six)\s*[- ]?(day|week|month)s?\b", text)
+    if not m or re.search(r"\d\s*(?:-|–|to|or)\s*\d", text):
+        return None
+    n = {"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "six": 6}.get(m[1]) or int(m[1])
+    if m[2] != "month":
+        return today + timedelta(days=n * (7 if m[2] == "week" else 1))
+    year, month = divmod(today.year * 12 + today.month - 1 + n, 12)
+    last = (date(year + (month == 11), (month + 1) % 12 + 1, 1) - timedelta(days=1)).day
+    return date(year, month + 1, min(today.day, last))
+
+
+SKILL_BOX = re.compile(r"(?i)^(?:(?:please |add |list |enter |select )?(?:your |all |any )?)*(?:(?:general|technical|tech|key|core|top|main|primary|relevant|professional|hard|other|additional)\s*(?:(?:and|&|/)\s*)?)*(?:skills?|technologies|tech(?:nology)? stack|skill ?set)(?:\s*(?:&|and|/)\s*(?:expertise|technologies|tools|skills))?\??(?: \([^)]*\))?$|^(?:what|which) (?:skills|technologies|tools|programming languages|languages and frameworks|frameworks)\b.{0,40}\b(?:proficient|skilled|experienced?|know|familiar|use|have|comfortable)\b.{0,20}$|^what are you (?:most )?(?:proficient|skilled|experienced) (?:in|with|at)\??$")
+MOST_SKILLS = 15
+
+
+def _skill_answer(field, facts):
+    """Skills for a field that asks for them, straight from the resume."""
+    label, skills = field["label"], facts["skills"]
+    if not skills:
+        return None
+    if field["type"] == "many" and len(field["options"]) > 1 and re.search(r"(?i)\b(?:skills?|technolog\w+|tools|frameworks|proficien\w+|programming|experience (?:with|in|using)|familiar|worked with|used)\b", label) and not re.search(r"(?i)\b(?:not|never|don't|lack|want|interested|learn|prefer)\b", label):
+        mine = {canonical(s) for s in skills}
+        hits = [o for o in field["options"] if canonical(re.sub(r"\s*\([^)]*\)$", "", o)) in mine]
+        return {"value": ", ".join(hits), "values": hits, "source": "worked", "why": "These are in your resume. Tick any others yourself"} if hits else None
+    if field["type"] not in ("text", "long") or not SKILL_BOX.search(label):
+        return None
+    chosen = skills[:MOST_SKILLS]
+    # Two boxes, such as general and technical skills, don't get the same list twice.
+    if facts.get("both") and re.search(r"(?i)\btech", label) and len(skills) - MOST_SKILLS >= 5:
+        chosen = skills[MOST_SKILLS: 2 * MOST_SKILLS]
+    return {"value": ", ".join(chosen), "source": "resume facts", **({"values": chosen} if field.get("tags") else {})}
+
+
+def _total_years(field, facts):
+    label, months = field["label"], facts["months"]
+    if field["type"] != "text" or not months or not re.search(r"(?i)^(?:how many |number of |total |your |overall )*years of (?:total |overall |professional |relevant |work(?:ing)? |industry |full[- ]time )*experience(?: do you have)?(?: in total)?\??$", label):
+        return None
+    exact = months / 12
+    up = re.search(r"(?i)\bround\b.{0,20}\bup\b", field.get("help") or "")
+    return {"value": str(max(1, -(-months // 12) if up else int(exact + 0.5))), "source": "worked", "why": f"Your resume shows {months} months of work, so this is rounded"}
+
+
+def _languages(field, facts):
+    spoken = facts["languages"]
+    if not spoken or not re.search(r"(?i)^(?:(?:spoken |foreign |your )?languages?(?: (?:you speak|spoken|skills|known))?|(?:what|which) languages (?:do|can) you speak(?: fluently)?)\??$|^search and select a language|^(?:a )?language$", field["label"]):
+        return None
+    if field["type"] == "many":
+        hits = [o for o in field["options"] if any(re.match(rf"(?i){s}\b", o) for s in spoken)]
+        return {"value": ", ".join(hits), "values": hits, "source": "resume facts"} if hits else None
+    if field["type"] in ("text", "long"):
+        return {"value": ", ".join(spoken), "source": "resume facts", **({"values": spoken} if field.get("tags") else {})}
+    return left(f"Add {', '.join(spoken)} and your level in each")
+
+
+def _availability(field, details):
+    """Hours, days and times of day, as the person set them in Your details."""
+    label, options = field["label"], field["options"]
+    days = [o for o in options if re.match(r"(?i)(?:mon|tue|wed|thu|fri|sat|sun)", o)]
+    if field["type"] == "many" and len(days) > 4:
+        hits = [o for o in options if o[:3].title() in {d[:3] for d in details.get("days") or []}]
+        return {"value": ", ".join(hits), "values": hits, "source": "details"} if hits else left("Add the days you can work in Your details, or choose them")
+    times = {t: next((o for o in options if re.search(rf"(?i)\b{t}", o)), None) for t in TIMES}
+    if field["type"] == "many" and sum(bool(times[t]) for t in TIMES[1:]) > 1:
+        hits = [times[t] for t in details.get("times") or [] if times[t]]
+        return {"value": ", ".join(hits), "values": hits, "source": "details"} if hits else left("Add the times you can work in Your details, or choose them")
+    if re.search(r"(?i)\b(?:weekly hours|hours (?:per|a|each) week|hours/week|weekly availability)\b", label) and field["type"] != "long":
+        hours = re.search(r"\d+", details.get("hours") or "")
+        if not hours:
+            return left("Add your hours a week in Your details, or choose them")
+        if options:
+            n = int(hours[0])
+            for o in options:
+                found = [int(x) for x in re.findall(r"\d+", o)]
+                if len(found) == 2 and found[0] <= n <= found[1] or len(found) == 1 and (found[0] == n or "+" in o and n >= found[0] and found[0] == max(int(x) for p in options for x in re.findall(r"\d+", p))):
+                    return {"value": o, "source": "details"}
+            return left("None of the choices matched your hours")
+        return {"value": hours[0], "source": "details"}
+    return None
+
+
+def _agreement(field):
+    return bool(CONSENT.search(field["label"]) or CONSENT_ABROAD.search(field["label"]) or AGREES.search(field["label"]) or re.search(r"(?i)\b(?:agree|accept|subscribe|receive|privacy|policy)\b", field["label"]))
+
+
 def is_consent(field):
     return field["type"] == "tick" or bool(CONSENT.search(field["label"]) or CONSENT_ABROAD.search(field["label"])) or any(AGREES.search(o) for o in field["options"])
 
 
-def answer(field, details, saved, job):
+def answer(field, details, saved, job, facts=None):
     """What goes in one field without asking a model: {"value", "source", "why"}. None means a model may look at it."""
     label = field["label"]
     if field["type"] == "file":
@@ -246,11 +339,13 @@ def answer(field, details, saved, job):
             return {"value": "resume", "source": "resume"}
         return left("Attach this yourself if you need it")
     if is_consent(field):
-        return left("Yours to read and agree to")
+        return left("Yours to read and agree to" if _agreement(field) else "Tick this yourself if it applies")
     contact = basic(field) in CONTACT
     key = question(field, job)
     if contact and details.get(basic(field)) or UNCLEAR.search(label):
         key = ""
+    if facts and (got := _skill_answer(field, facts)):
+        return got
     if key in saved and not key.endswith("|?"):
         if got := _put(saved[key], field, "saved"):
             return got
@@ -262,10 +357,16 @@ def answer(field, details, saved, job):
         return _permission(label, field, details, job)
     if CAREFUL.search(label):
         return left("Only you know this")
+    if got := _availability(field, details):
+        return got
+    if facts and (got := _total_years(field, facts) or _languages(field, facts)):
+        return got
     if field["type"] == "long" and ABROAD.search(label) and not re.search(r"(?i)\b(?:the|your|you|are|is|do)\b", label):
         return left("It isn't in English, so it's yours to write")
     if field["type"] == "long" and HEARD.search(label):
         return _put(details.get("heard"), field) or left("Only you know this")
+    if field["type"] == "long" and re.match(r"(?i)^(?:(?:job|role|brief|short) )*(?:description|responsibilities|duties)$", label):
+        return left("It isn't clear which job this is about")
     if field["type"] == "long" and (YEARS.search(label) or re.match(r"(?i)(?:any )?(?:additional|other) (?:information|comments|notes)|anything else", label)):
         return left("Yours to write")
     if field["type"] == "long" and not (len(label) < 60 and (SALARY.search(label) or re.search(r"(?i)\bjob title\b", label))):
@@ -297,7 +398,8 @@ def answer(field, details, saved, job):
         if name in ("website", "github", "linkedin") and len(label) > 90:
             return None
         if name == "notice" and re.search(r"\bdate\b", field["hint"]):
-            return left("Choose a date")
+            when = start_date(details.get("notice"))
+            return {"value": when.isoformat(), "source": "worked", "why": f"Today plus your notice period, {details['notice']}"} if when and field["type"] == "text" else left("Choose a date" if details.get("notice") else "Add your notice period in Your details, or choose a date")
         return _put(value, field) or left("Not in Your details" if not value else "None of the choices matched")
     if ABROAD.search(label) and not re.search(r"(?i)\b(?:the|your|you|are|is|do)\b", label):
         return left("It isn't in English, so it's yours to answer")
@@ -406,35 +508,79 @@ def invented(text, resume, question_text, posting, company):
     return sorted({*bad, *(w for w in words if w in names and w not in around)})
 
 
+# What a question about experience may say around the thing it asks about.
+_ASKING = re.compile(r"(?i)^(?:have you (?:ever |personally )?(?:built|worked|used|developed|created|designed|written|deployed|shipped|made|implemented|had|done|led|tested|automated|managed)|do you have (?:any |prior |previous |hands[- ]on |professional |practical |some |direct )*(?:experience|knowledge)|are you (?:familiar|experienced)|did you (?:ever )?(?:build|use|work))\b")
+_AROUND = set("""have has you your ever personally built build building worked work working used use using developed develop developing created create creating designed design designing written write writing deployed deploy deploying
+    shipped made make making implemented implement implementing had done do did led tested testing automated managed any prior previous hands hands-on on professional practical some direct experience knowledge familiar experienced are with of in an a the and or to for
+    from at as before project projects application applications tool tools technology technologies software framework frameworks language please one""".split())
+_NEGATIVE = re.compile(r"(?i)\b(?:not|never|without|no longer|other than|besides|except|unable|lack|refus\w*|fail\w*|fired|dismiss\w*)\b")
+
+
+def _plainly(word):
+    """A word without its ending, so that "agents" and "agent" are the same."""
+    return re.sub(r"(?:(?<=[^s])s|'s)$", "", word.lower())
+
+
+def prove(field, resume):
+    """Yes to "Have you built ...?", but only when one line of the resume names everything that the question asks about."""
+    label, options = field["label"], field["options"]
+    yes = next((o for o in options if re.match(r"(?i)yes\b", o)), None)
+    if not yes or len(options) > 3 or len(label) > 160 or not _ASKING.search(label) or _NEGATIVE.search(label) or re.search(r"\d", label) or CHOICE.search(label):
+        return None
+    words = [w for w in re.findall(r"[\w+#]+(?:[.\-][\w+#]+)*", label.lower()) if w not in _AROUND]
+    asked = {canonical(s) for s in find_skills(label)}
+    words = [_plainly(w) for w in words if canonical(w) not in asked and not any(_plainly(w) in s.split() for s in asked)]
+    if not words and not asked or re.search(r"(?i)\bor\b", label) and len(asked) + len(words) > 1:
+        return None
+    for b in resume["blocks"]:
+        if b["kind"] not in ("bullet", "skills", "entry"):
+            continue
+        line = plain(b["text"])
+        has = {_plainly(w) for w in re.findall(r"[\w+#]+(?:[.\-][\w+#]+)*", line.lower())}
+        if asked <= {canonical(s) for s in find_skills(line)} and set(words) <= has and not _NEGATIVE.search(line):
+            return {"value": yes, "source": "proof", "why": f"Your resume says: {line[:160]}"}
+    return None
+
+
+def asks_something(field):
+    """Whether a one-line field holds a question that a resume could answer, and not a plain detail such as a postcode."""
+    label = field["label"]
+    return field["type"] == "text" and not field["options"] and len(label.split()) > 3 and ("?" in label or re.match(r"(?i)(?:what|which|describe|list|name|briefly|where did|who)\b", label)) and not CHOICE.search(label) and not re.search(r"(?i)\b(?:when|how (?:much|soon|many|long|far)|date|address|code|number|link|url|refer\w*|hear|hours?|time|live|located|based|current(?:ly)?)\b", label) and not re.search(r"\b(?:number|date|url|email|tel)\b", field["hint"])
+
+
 def draft(field, resume, job, page):
-    """A short answer to a written question, or None if it can't be answered from the resume."""
+    """An answer to a question from the resume, or why there is none."""
     posting, company = ((job or {}).get("description") or page.get("text") or "")[:5000], (job or {}).get("company") or ""
     if ORDERS.search(field["label"]):
         return left("This speaks to an AI, not to you, so nothing was written")
     mine, avoid = as_text([b for b in resume["blocks"] if b["kind"] not in ("name", "contact")]), ""
     for _ in range(2):
-        got = llm.ask(DRAFT, f"RESUME:\n{plain(mine)[:9000]}\n\nPOSTING: {(job or {}).get('title') or page.get('title') or ''} at {company}\n{posting}\n\nQUESTION: {field['label'][:600]}{avoid}", {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]})
+        got = llm.ask(DRAFT, f"RESUME:\n{plain(mine)[:9000]}\n\nPOSTING: {(job or {}).get('title') or page.get('title') or ''} at {company}\n{posting}\n\nQUESTION: {field['label'][:600]}{'' if field['type'] == 'long' else ' (Answer in at most 20 words.)'}{avoid}", {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]})
         text = " ".join(str((got or {}).get("text") or "").split())
         if not text:
-            return None
-        if UNFAIR.search(text) or re.search(r"@\w|\d[\d\s().-]{7,}\d", text) or len(text.split()) < 5:
-            return None
+            return left("Your resume doesn't answer this, so it's yours to write")
+        if UNFAIR.search(text) or re.search(r"@\w|\d[\d\s().-]{7,}\d", text) or len(text.split()) < (5 if field["type"] == "long" else 1):
+            return left("The draft wasn't good enough to use, so this is yours to write")
         bad = invented(text, mine, field["label"], posting, company)
-        if not bad and len(text.split()) <= 120:
+        most = 120 if field["type"] == "long" else 40
+        if not bad and len(text.split()) <= most:
             return {"value": text, "source": "draft", "why": "Written by AI from your resume. Read it before you send it"}
         avoid = f"\n\nYour last answer used things RESUME doesn't show: {', '.join(bad)}. Leave them out." if bad else "\n\nYour last answer was too long."
-    return None
+    return left("The draft said things your resume doesn't show, so nothing was written" if bad else "The draft was too long, so this is yours to write")
 
 
 def forbids_ai(fields, text):
     return any(not re.search(r"(?i)\binterviews?\b", t[m.start(): m.end() + 60]) for t in [*(f["label"] for f in fields), text or ""] for m in NO_AI.finditer(t))
 
 
-def plan(fields, details, saved, job, page):
+def plan(fields, details, saved, job, page, facts=None, rows=None):
     """({key: answer}, fields for the model, whether AI is forbidden)"""
     done, rest = {}, []
+    from_rows = form_rows.fill(fields, facts, rows or {}) if facts else {}
+    if facts:
+        facts = {**facts, "both": sum(bool(SKILL_BOX.search(f["label"])) and f["type"] in ("text", "long") for f in fields) > 1}
     for f in fields:
-        got = answer(f, details, saved, job)
+        got = from_rows.get(f["key"]) or answer(f, details, saved, job, facts)
         if got:
             done[f["key"]] = got
         else:
@@ -451,11 +597,13 @@ def think(rest, details, resume, job, page):
     short = [f for f in rest if f["type"] != "long" and not (f["type"] == "text" and WRITTEN.search(f["label"]))]
     ready = all(llm.status())
     picked = pick(short, details) if ready else {}
+    asked = [f for f in short if f["key"] not in picked and resume and asks_something(f)][:8]
     for f in short:
-        yield f["key"], picked.get(f["key"]) or left("Yours to answer")
+        if f not in asked:
+            yield f["key"], picked.get(f["key"]) or resume and f["type"] == "choice" and prove(f, resume) or left("Yours to answer")
     for f in rest:
-        if f not in short:
-            yield f["key"], (draft(f, resume, job, page) if ready and resume else None) or left("Yours to write" if ready else "Ollama is off, so this one is yours to write")
+        if f in asked or f not in short:
+            yield f["key"], draft(f, resume, job, page) if ready and resume else left("Yours to write" if ready else "Ollama is off, so this one is yours to write")
 
 
 def from_resume(blocks):
@@ -481,13 +629,21 @@ def from_resume(blocks):
     return {k: v for k, v in found.items() if v}
 
 
+def unwanted(label, details):
+    """Whether a kept answer can only do harm: its name says nothing, or Your details already has it."""
+    name = basic({"type": "text", "label": label})
+    return bool(UNCLEAR.search(label)) or name in CONTACT and bool((details or {}).get(name) or name == "full_name" and (details or {}).get("first_name"))
+
+
 def clean_fields(value):
     """Fields sent by the extension, checked."""
     fields = []
     for f in value if isinstance(value, list) else []:
         if isinstance(f, dict) and f.get("type") in TYPES and isinstance(f.get("key"), str) and isinstance(f.get("label"), str) and f["label"].strip():
             options = f.get("options") if isinstance(f.get("options"), list) else []
-            fields.append({"key": f["key"][:2000], "type": f["type"], "label": " ".join(f["label"].split())[:1500], "required": bool(f.get("required")), "hint": str(f.get("hint") or "")[:300],
+            fields.append({"key": f["key"][:2000], "type": f["type"], "label": " ".join(f["label"].split())[:1500], "required": bool(f.get("required")), "hint": str(f.get("hint") or "")[:300], "tags": f.get("tags") is True,
+                           "heads": [" ".join(h.split())[:100] for h in (f.get("heads") if isinstance(f.get("heads"), list) else []) if isinstance(h, str)][:4],
+                           "placeholder": str(f.get("placeholder") or "")[:100], "help": str(f.get("help") or "")[:200],
                            "options": [" ".join(o.split())[:300] for o in options if isinstance(o, str) and o.strip()][:300]})
     return fields[:200]
 
@@ -501,6 +657,10 @@ def clean_details(value):
     for key in ("country",):
         if details.get(key) not in COUNTRIES:
             details.pop(key, None)
+    for key, known in (("days", DAYS), ("times", TIMES)):
+        chosen = value.get(key)
+        if isinstance(chosen, list) and (chosen := [k for k in known if k in chosen]):
+            details[key] = chosen
     countries = value.get("work_countries")
     details["work_countries"] = [c for c in countries if c in COUNTRIES] if isinstance(countries, list) else []
     return details

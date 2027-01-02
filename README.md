@@ -37,7 +37,7 @@ The app notices it by itself. On a laptop with an 8 GB graphics card, this model
 | Compare | `skills.py` | Score = skills you have ÷ skills the job asks for. "React.js" and "React" count as the same skill |
 | Update | `resume_layout.py`, `resume_update.py`, `resume_pdf.py` | Rebuilds your resume, adds the skills you confirm and prints it as a PDF. Suggested lines with a word, number or skill you didn't give are rejected |
 | Fit | `experience.py`, `places.py`, `nationality.py` | Hides jobs that ask for too much experience or aren't open to your country |
-| Apply | `answers.py`, `extension/` | Fills in application forms in Chrome for you to check |
+| Apply | `answers.py`, `resume_facts.py`, `form_rows.py`, `extension/` | Fills in application forms in Chrome for you to check |
 | Show | `api.py`, `web/` | A local web app |
 
 Himalayas and Jobicy are sent the job title, and the country and experience level if you set them. Companies are only asked for their job lists and postings, so they don't see what you search for. The ones on SmartRecruiters are also sent the country.
@@ -63,15 +63,19 @@ An optional extension fills in application forms. **It never submits.** You chec
 2. In Career Cortex, open **Resume** and fill in **Your details**.
 3. Under **Saved**, tick up to 10 jobs, or use **Select all**, and choose **Fill in applications**. Each opens in its own tab.
 
-A panel on each form lists what was filled in, what AI wrote or chose, and what's left for you. Your resume is attached: the copy for that job if you made one. When a form's confirmation page appears, the job is marked as applied.
+A panel on each form lists what was filled in, what AI wrote or chose, and what's left for you. The first time you press Submit, a message shows what to check. Press Submit again to send the form. Your resume is attached: the copy for that job if you made one. When a form's confirmation page appears, the job is marked as applied.
 
 - **It doesn't guess.** Work permission comes from the countries you list. Questions about gender, health, past employers or agreements are left for you, and so is anything not in your details. Other fields can still be wrong, so read the form before you send it.
-- **Written answers are drafts.** Ollama writes them from your resume. If a company says it doesn't accept AI answers, nothing is drafted. Unusual wording can be missed.
-- **Keep an answer.** Choose **Remember my answers** in the panel, and the next form that asks the same question is filled in. If a field isn't listed, choose **Add a field** and click it on the page.
+- **Work history and education come from your resume.** Job titles, companies, dates, degrees, skills and certificates are copied from it, and a row is added for each job. If your resume is unclear about one, it's left for you.
+- **Yes needs proof.** "Have you built ...?" is answered Yes only if a line in your resume says so, and the panel shows that line. It never answers No just because your resume doesn't mention something.
+- **Written answers are drafts.** Ollama writes them from your resume, straight into the form. Each one has **Copy** and **Clear** in the panel. If a company says it doesn't accept AI answers, nothing is drafted. Unusual wording can be missed.
+- **Keep an answer.** When you change something, the panel asks whether to keep it, and **Undo** takes it back. You can also choose **Remember my answers**, and the next form that asks the same question is filled in. If a field isn't listed, choose **Add a field** and click it on the page.
 - **Move the panel.** Drag it by its top bar if it covers a button.
 - **Where it works.** Greenhouse, Lever, Ashby and SmartRecruiters forms by itself. On any other site, press the extension's icon on the form. Chrome asks once whether to allow that site, and after that it works there by itself. You can remove sites under **Apply faster**. It may not manage every form.
 - **Where your details go.** They stay on your computer until they're put in a form. Some job sites upload your resume as soon as it's attached, before you submit.
 - **Reports.** To find out why a form wasn't filled in well, a report of each one is kept in `data/forms`. It has the questions and how the page is built, not your answers. Look through it before you share it. The app's log is in `data/app.log`. Both are deleted with **Delete my resume and details**.
+
+What's planned and what still needs testing on real sites is in [ROADMAP.md](ROADMAP.md).
 
 ## Where jobs come from
 

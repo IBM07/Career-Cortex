@@ -14,8 +14,10 @@ from werkzeug.exceptions import RequestEntityTooLarge
 import answers
 import config
 import db
+import form_rows
 import llm
 import reports
+import resume_facts
 import resume_pdf
 import resume_update
 from experience import fit, job_level, resume_months
@@ -395,8 +397,10 @@ def form_answers():
                   for r in conn.execute("SELECT question, label, value FROM saved_answers WHERE substr(question, 1, ?) = ?", (len(host) + 7, f"place|{host}|"))] if host else []
     if details is None:
         return error_response("no_details", "Save Your details on the Resume page of Career Cortex first.", 404)
-    done, rest, banned = answers.plan(fields, details, saved, job, page)
     resume = made or main
+    facts = resume_facts.read(resume["blocks"]) if resume else None
+    seen = body.get("seen") if isinstance(body.get("seen"), dict) else {}
+    done, rest, banned = answers.plan(fields, details, saved, job, page, facts, {k: [n for n in v if isinstance(n, str)] for k, v in seen.items() if isinstance(v, list)})
     if not resume:
         done = {k: answers.left("There's no resume in Career Cortex yet") if a["source"] == "resume" else a for k, a in done.items()}
     ticket = uuid.uuid4().hex
@@ -416,6 +420,8 @@ def form_answers():
                 state["finished"] = True
         threading.Thread(target=work, daemon=True).start()
     return jsonify({"ticket": ticket if rest else None, "answers": done, "pending": [f["key"] for f in rest], "no_ai": banned, "places": places,
+                    # For repeated parts of a form: which fields belong to one, and how many the resume can fill.
+                    "rows": form_rows.parts(fields), "have": {k: min(len(facts[k]), form_rows.MOST) for k in ("jobs", "education")} if facts else {},
                     "job": {"id": job["id"], "title": job["title"], "company": job["company"]} if job else None,
                     "resume": {"url": f"/jobs/{job['id']}/resume.pdf" if made else "/resume.pdf", "made_for_job": bool(made)} if resume else None})
 
@@ -434,13 +440,17 @@ def remember_answers():
     """Keeps answers that the person chose to keep: in their details if they belong there, or else with the question.
 
     Skipped: consent, contact details, unclear names, and answers that depend on a company or country the app doesn't know."""
-    body, kept, moved = sent_object(), 0, 0
+    body, kept, moved, before = sent_object(), 0, 0, []
     with db.connect() as conn:
+        def keep(question, label, value):
+            old = conn.execute("SELECT label, value FROM saved_answers WHERE question = ?", (question,)).fetchone()
+            before.append(("answer", question, tuple(old) if old else None, value))
+            db.save_answer(conn, question, label, value)
         job, details = find_job(conn, body), db.get_details(conn) or {"work_countries": []}
         place, host = body.get("place"), page_host(body)
         if host and isinstance(place, dict) and all(isinstance(place.get(k), str) and place[k].strip() for k in ("selector", "label", "value")):
             if not answers.CONSENT.search(place["label"]):
-                db.save_answer(conn, f"place|{host}|{place['selector'][:1000]}", place["label"].strip()[:300], place["value"].strip()[:3000])
+                keep(f"place|{host}|{place['selector'][:1000]}", place["label"].strip()[:300], place["value"].strip()[:3000])
                 kept += 1
         for item in sent_list(body, "answers"):
             fields, value = answers.clean_fields([item]), item.get("value")
@@ -451,16 +461,68 @@ def remember_answers():
                 continue
             if name in answers.DETAILS and name != "relocate" and not fields[0]["options"] and not details.get(name):
                 details[name] = " ".join(value.split())[:300]
+                before.append(("detail", name, None, details[name]))
                 moved += 1
                 kept += 1
                 continue
             question = answers.question(fields[0], job)
             if not question.endswith("|?"):
-                db.save_answer(conn, question, fields[0]["label"][:300], value.strip()[:3000])
+                keep(question, fields[0]["label"][:300], value.strip()[:3000])
                 kept += 1
         if moved:
             db.save_details(conn, details)
-    return jsonify({"kept": kept, "in_details": moved})
+    token = uuid.uuid4().hex if before else None
+    if token:
+        undos[token] = before
+        for old in list(undos)[:-200]:
+            undos.pop(old, None)
+    return jsonify({"kept": kept, "in_details": moved, "undo": token})
+
+
+undos = {}  # Token: what was there before answers were kept, so that it can be put back.
+
+
+@app.post("/apply/undo")
+def undo_remember():
+    """Puts back what was there before an answer was kept. Something changed again since then stays."""
+    before = undos.pop(str(sent_object().get("token") or ""), None)
+    if before is None:
+        return error_response("not_found", "That's too long ago to undo here. You can delete it under Resume in Career Cortex.", 404)
+    with db.connect() as conn:
+        for kind, name, old, new in reversed(before):
+            if kind == "detail":
+                details = db.get_details(conn) or {"work_countries": []}
+                if details.get(name) == new:
+                    details.pop(name)
+                    db.save_details(conn, details)
+                continue
+            now = conn.execute("SELECT value FROM saved_answers WHERE question = ?", (name,)).fetchone()
+            if not now or now["value"] != new:
+                continue
+            if old is None:
+                conn.execute("DELETE FROM saved_answers WHERE question = ?", (name,))
+            else:
+                db.save_answer(conn, name, *old)
+    return jsonify({"ok": True})
+
+
+@app.post("/apply/which")
+def which_job():
+    """Jobs in the person's list that a confirmation page could be about, best first."""
+    body = sent_object()
+    page = body.get("page") if isinstance(body.get("page"), dict) else {}
+    text = f" {answers._same(str(page.get('title') or '')[:500] + ' ' + str(page.get('url') or '')[:500] + ' ' + str(page.get('text') or '')[:6000])} "
+    with db.connect() as conn:
+        rows = conn.execute("SELECT id, title, company, status FROM jobs ORDER BY COALESCE(status_at, collected_at) DESC").fetchall()
+    found = []
+    for r in rows:
+        title, company = answers._same(r["title"]), answers._same(r["company"] or "")
+        # A short title such as "Engineer" is inside many others.
+        named, by = f" {title} " in text, bool(company) and f" {company} " in text
+        if named and (by or r["status"]):
+            found.append((by, bool(r["status"]), {"id": r["id"], "title": r["title"], "company": r["company"], "applied": r["status"] == "applied"}))
+    found.sort(key=lambda x: (not x[0], not x[1]))
+    return jsonify({"jobs": [x[2] for x in found[:3]]})
 
 
 @app.post("/apply/report")
@@ -474,6 +536,9 @@ def form_report():
         words = reports.private_words(db.get_details(conn), [r[0] for r in conn.execute("SELECT value FROM saved_answers")], db.get_resume(conn))
     reports.save(name, report, words)
     fields = [f for f in report.get("fields") or [] if isinstance(f, dict)]
+    empty = [str(f.get("why"))[:80] for f in fields if f.get("type") == "long" and f.get("state") == "left"]
+    if empty:
+        app.logger.info("Written questions left empty: %s", reports.clean("; ".join(empty), words))
     app.logger.info("Form on %s: %s. %d fields, %d filled in, %d to check, %d left", reports.clean(str(report.get("host")), words)[:100], reports.clean(str(report.get("status")), words)[:80],
                     len(fields), *(sum(f.get("state") == s for f in fields) for s in ("filled", "check", "left")))
     return jsonify({"ok": True})
@@ -527,7 +592,17 @@ def health():
     return jsonify({"database": database, "ollama": {"ok": running, "model": config.OLLAMA_MODEL, "model_ready": installed}})
 
 
+def tidy():
+    """Forgets kept answers that could only do harm, such as an old phone number without its country code."""
+    with db.connect() as conn:
+        details = db.get_details(conn)
+        for row in conn.execute("SELECT id, question, label FROM saved_answers").fetchall():
+            if not row["question"].startswith("place|") and answers.unwanted(row["label"], details):
+                conn.execute("DELETE FROM saved_answers WHERE id = ?", (row["id"],))
+
+
 if __name__ == "__main__":
+    tidy()
     app.logger.setLevel(logging.INFO)
     logging.getLogger("werkzeug").setLevel(logging.INFO)
     reports.write_log(app.logger, logging.getLogger("werkzeug"))

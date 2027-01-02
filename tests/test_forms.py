@@ -55,7 +55,7 @@ def test_details_win_over_a_kept_phone_number_and_unclear_names_are_ignored():
 def test_kept_answers_go_where_they_belong(client):
     keep = [{**field("Current company"), "value": "Tide Works"}, {**field("Phone number"), "value": "1"}, {**field("Search"), "value": "x"}, {**field("Favourite tide?"), "value": "High"}]
     got = client.post("/apply/remember", json={"page": {"url": "https://jobs.test/1"}, "answers": keep}).get_json()
-    assert got == {"kept": 2, "in_details": 1}
+    assert (got["kept"], got["in_details"]) == (2, 1)
     page = client.get("/details").get_json()
     assert page["details"]["employer"] == "Tide Works" and [a["label"] for a in page["answers"]] == ["Favourite tide?"]
 

@@ -114,7 +114,8 @@ def _stem(word):
 def unsupported(text, sources):
     """Words in `text` that come from none of the sources. An empty list means every claim is the person's own."""
     def words(t):
-        return re.findall(r"[^\W_]+(?:[.+#'’][^\W_]+|[+#]+)*", plain(t).replace("’", "'").lower())
+        t = re.sub(r"(?<=\d)[,\u202f\u00a0 ](?=\d{3}\b)", "", plain(t).replace("’", "'").lower())  # 1,000 is one number.
+        return [re.sub(r"(?<=\d)\++$", "", w) for w in re.findall(r"[^\W_]+(?:[.+#'’][^\W_]+|[+#]+)*", t)]
     own = {w for s in sources for w in words(s)}
     stems = {_stem(w) for w in own}
     bad = []

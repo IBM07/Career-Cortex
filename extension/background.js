@@ -51,6 +51,7 @@ chrome.runtime.onMessageExternal.addListener((message, sender, reply) => {
     if (message?.type === "ping") return { version: chrome.runtime.getManifest().version };
     if (message?.type === "sites") return { sites: await allowedSites() };
     if (message?.type === "forget" && (await allowedSites()).includes(message.site)) return { removed: await chrome.permissions.remove({ origins: [message.site] }) };
+    if (message?.type === "expect" && Number.isInteger(message.job) && sender.tab) return expect(message.job, sender.tab.id);
     if (message?.type === "open" && Array.isArray(message.jobs)) return { opened: await openJobs(message.jobs.filter(Number.isInteger)) };
     return { error: "Unknown request" };
   })().then(reply, (e) => reply({ error: e.message }));
@@ -66,7 +67,7 @@ async function allowedSites() {
 const ACTIONS = {
   hello: (_m, tab) => getTab(tab.id),
   answers: async (m, tab) => {
-    const got = await call("/apply/answers", { job_id: (await getTab(tab.id))?.job ?? null, page: m.page, fields: m.fields });
+    const got = await call("/apply/answers", { job_id: (await getTab(tab.id))?.job ?? null, page: m.page, fields: m.fields, seen: m.seen });
     await setTab(tab.id, { job: got.job?.id ?? null, filled: true });
     return got;
   },
@@ -85,9 +86,11 @@ const ACTIONS = {
     }
     throw new Error("There's no resume in Career Cortex yet.");
   },
-  applied: async (_m, tab) => {
-    const known = await getTab(tab.id);
-    if (!known?.job) throw new Error("This form isn't from your job list.");
+  undo: (m) => call("/apply/undo", { token: m.token }),
+  applied: async (m, tab) => {
+    const known = { ...await getTab(tab.id), ...(Number.isInteger(m.job) && { job: m.job }) };
+    // The form was opened some other way, so the person says which job it was.
+    if (!known.job) return { jobs: (await call("/apply/which", { page: m.page })).jobs };
     await call(`/jobs/${known.job}/status`, { status: "applied" }, "PUT");
     await setTab(tab.id, { ...known, filled: false, applied: true });
     return {};
@@ -101,11 +104,28 @@ chrome.runtime.onMessage.addListener((message, sender, reply) => {
 });
 
 // A job site's Apply button often opens the company's form in a new tab.
+// When a posting is opened from the app by hand, the app says which job it is. Either message can come first.
+const expected = new Map(), created = new Map(); // By the tab of the app.
+async function expect(job, from) {
+  const tab = created.get(from);
+  if (tab && Date.now() - tab.at < 4000) await setTab(tab.id, { job, filled: false });
+  else expected.set(from, { job, at: Date.now() });
+  created.delete(from);
+  return { ok: true };
+}
 chrome.tabs.onCreated.addListener(async (tab) => {
+  const known = expected.get(tab.openerTabId);
+  expected.delete(tab.openerTabId);
+  if (known && Date.now() - known.at < 4000) return void await setTab(tab.id, { job: known.job, filled: false });
+  if (tab.openerTabId) created.set(tab.openerTabId, { id: tab.id, at: Date.now() });
   const from = tab.openerTabId && await getTab(tab.openerTabId);
   if (from?.job && !await getTab(tab.id)) await setTab(tab.id, { job: from.job, filled: false });
 });
-chrome.tabs.onRemoved.addListener((id) => chrome.storage.session.remove(tabKey(id)));
+chrome.tabs.onRemoved.addListener((id) => {
+  expected.delete(id);
+  created.delete(id);
+  void chrome.storage.session.remove(tabKey(id));
+});
 async function inject(tabId) {
   const files = ["form.js", "apply.js"];
   await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, files }).catch(() => chrome.scripting.executeScript({ target: { tabId }, files }).catch(() => {}));

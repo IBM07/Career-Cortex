@@ -108,10 +108,10 @@ export interface LineChange {
   text: string;
 }
 
-export type TextDetail = "first_name" | "last_name" | "preferred_name" | "email" | "phone" | "city" | "linkedin" | "github" | "website" | "employer" | "job_title" | "notice" | "salary" | "heard";
+export type TextDetail = "first_name" | "last_name" | "preferred_name" | "email" | "phone" | "city" | "linkedin" | "github" | "website" | "employer" | "job_title" | "notice" | "salary" | "heard" | "hours";
 
 /** What the person wants application forms to say. */
-export type Details = Partial<Record<TextDetail, string>> & { country?: string; relocate?: "" | "yes" | "no"; work_countries: string[] };
+export type Details = Partial<Record<TextDetail, string>> & { country?: string; relocate?: "" | "yes" | "no"; work_countries: string[]; days?: string[]; times?: string[] };
 
 export interface DetailsPage {
   /** Null until the person saves them. */

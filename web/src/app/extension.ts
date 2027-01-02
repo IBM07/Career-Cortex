@@ -25,6 +25,9 @@ export async function fillApplications(jobs: number[]) {
   return reply.error ?? (reply.opened ? null : "None of those jobs could be opened.");
 }
 
+/** Says which job the posting in the next tab is, so the extension knows what the person applied to. */
+export const openingJob = (job: number) => void send({ type: "expect", job });
+
 /** Sites where the person let the extension work, as Chrome writes them, such as "https://jobs.example.com/*". */
 export const allowedSites = async () => (await send({ type: "sites" }))?.sites ?? [];
 export const forgetSite = (site: string) => send({ type: "forget", site });

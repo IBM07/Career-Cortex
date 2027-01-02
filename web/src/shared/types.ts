@@ -6,6 +6,8 @@ export interface Job {
   is_remote: boolean;
   job_type: string | null;
   seniority: string | null;
+  level?: "entry" | "mid" | "senior" | "lead" | null;
+  min_years?: number | null;
   match_score_int: number;
   required_skills: string[];
   skills_matched: string[];
@@ -26,6 +28,10 @@ export interface JobQuery {
   jobType: string;
   remoteOnly: boolean;
   minScore: number;
+  /** Where the person can work from. Empty means any. */
+  country: string;
+  /** Years of experience, 0 to 10. Empty means they didn't say. */
+  years: string;
   sort: Sort;
   page: number;
 }
@@ -34,12 +40,14 @@ export type Sort = "match_desc" | "date" | "company";
 
 export interface JobsPage {
   jobs: Job[];
+  hidden_by_experience?: number;
   pagination: { current_page: number; total_jobs: number; total_pages: number; has_next: boolean; has_prev: boolean };
 }
 
 export interface FilterOptions {
   locations: string[];
   job_types: string[];
+  countries: string[];
 }
 
 export interface Health {
@@ -51,6 +59,8 @@ export interface ParsedResume {
   skills: string[];
   job_titles: string[];
   method: "ollama" | "keywords";
+  /** Months of work the resume shows, if it has dates. */
+  months: number | null;
 }
 
 export interface SearchStatus {
@@ -73,7 +83,7 @@ export interface JobSource {
   health(signal?: AbortSignal): Promise<Health>;
   searchStatus(): Promise<SearchStatus>;
   /** Collects jobs for a title. With null, Ollama re-reads the jobs already stored. */
-  startSearch(query: string | null): Promise<SearchStatus>;
+  startSearch(query: string | null, country: string, years: string): Promise<SearchStatus>;
   cancelSearch(): Promise<SearchStatus>;
   parseResume(file: File, signal?: AbortSignal): Promise<ParsedResume>;
 }

@@ -3,7 +3,7 @@ import { mergeSkills, SkillEditor } from "../shared/skills";
 import { SourceError, type Health, type JobSource, type ParsedResume } from "../shared/types";
 import { FindJobs, SearchProgress } from "./FindJobs";
 import { Command } from "./Notice";
-import type { Search } from "./state";
+import type { Find } from "./state";
 
 type Upload =
   | { step: "idle" }
@@ -22,18 +22,20 @@ function Elapsed({ since }: { since: number }) {
   return <span className="mono" aria-hidden="true">{Math.max(0, Math.floor((now - since) / 1000))}s</span>;
 }
 
+const workTime = (m: number) => (m < 12 ? `${m} ${m === 1 ? "month" : "months"}` : `${Math.floor(m / 12)} ${m < 24 ? "year" : "years"}`);
+
 interface Props {
   source: JobSource;
   health: Health | null;
   recheck: () => void;
-  find: { search: Search; title: string; setTitle: (t: string) => void; suggestions: string[] };
-  onTitles: (titles: string[]) => void;
+  find: Find;
+  onRead: (result: ParsedResume) => void;
   skills: string[];
   setSkills: (s: string[]) => void;
   onCompare: () => void;
 }
 
-export function ResumeView({ source, health, recheck, find, onTitles, skills, setSkills, onCompare }: Props) {
+export function ResumeView({ source, health, recheck, find, onRead, skills, setSkills, onCompare }: Props) {
   const [up, setUp] = useState<Upload>({ step: "idle" });
   const [over, setOver] = useState(false);
   const file = useRef<HTMLInputElement>(null);
@@ -53,7 +55,7 @@ export function ResumeView({ source, health, recheck, find, onTitles, skills, se
       const result = await source.parseResume(f, ctl.signal);
       if (ctl.signal.aborted) return;
       setSkills(mergeSkills(latest.current, result.skills));
-      onTitles(result.job_titles);
+      onRead(result);
       setUp({ step: "done", name: f.name, result });
     } catch (e) {
       if (ctl.signal.aborted) return;
@@ -94,6 +96,7 @@ export function ResumeView({ source, health, recheck, find, onTitles, skills, se
               <>
                 <p className="drop-lead">Found {up.result.skills.length} skills in {up.name}.</p>
                 <p className="muted">{up.result.method === "ollama" ? "Ollama picked these out. Remove anything it got wrong." : "Ollama wasn't available, so this used simple keyword matching. Check the list carefully."}</p>
+                <p className="muted">{up.result.months === null ? "No work dates were found, so set your experience below to hide jobs that are out of reach." : `It shows about ${workTime(up.result.months)} of work experience. Jobs that ask for much more will be hidden.`}</p>
               </>
             )}
             {up.step === "failed" && <p className="drop-lead is-bad">{up.message}</p>}
@@ -133,7 +136,7 @@ export function ResumeView({ source, health, recheck, find, onTitles, skills, se
         <div className="next">
           <h2>Find jobs</h2>
           <FindJobs {...find} onStart={onCompare} />
-          <p className="next-note">This searches Himalayas and Jobicy. Only the job title is sent to them.</p>
+          <p className="next-note">This searches Himalayas and Jobicy. Only the job title, country and experience level are sent to them.</p>
           <SearchProgress search={find.search} />
           {health?.database.ok && health.database.jobs > 0 && (
             <button type="button" className="btn btn-quiet compare" onClick={onCompare}>

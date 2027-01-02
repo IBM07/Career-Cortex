@@ -86,6 +86,7 @@ export const sampleSource: JobSource = {
     return {
       locations: [...new Set(SAMPLE_ROWS.map((r) => r.location!))].sort(),
       job_types: [...new Set(SAMPLE_ROWS.map((r) => r.job_type!))].sort(),
+      countries: [],
     };
   },
   async health() {
@@ -99,6 +100,6 @@ export const sampleSource: JobSource = {
   cancelSearch: async () => idle,
   async parseResume() {
     await wait(1500);
-    return { skills: SAMPLE_SKILLS, job_titles: ["Backend Engineer", "Data Analyst"], method: "ollama" };
+    return { skills: SAMPLE_SKILLS, job_titles: ["Backend Engineer", "Data Analyst"], months: null, method: "ollama" };
   },
 };

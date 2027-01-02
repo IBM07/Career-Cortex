@@ -9,7 +9,9 @@ from werkzeug.exceptions import RequestEntityTooLarge
 import config
 import db
 import llm
+from experience import fit, job_level, resume_months
 from job_search import Busy, JobSearch
+from places import COUNTRIES, open_to
 from resume_parser import extract_text_from_pdf, read_resume_with_ollama
 from skills import find_skills, score
 
@@ -53,6 +55,7 @@ def present(job, skills):
     return {
         "id": job["id"], "title": job["title"], "company": job["company"], "location": job["location"],
         "is_remote": bool(job["is_remote"]), "job_type": job["job_type"], "seniority": job["seniority"],
+        "level": job_level(job["title"], job["seniority"], job["min_years"]), "min_years": job["min_years"],
         "match_score_int": value, "required_skills": required, "skills_matched": matched, "skills_missing": missing,
         "apply_url": job["url"], "source": job["source"], "posted_date": job["posted_at"], "collected_date": job["collected_at"],
     }
@@ -81,8 +84,16 @@ def list_jobs():
     with db.connect() as conn:
         # Everything but the long description: scoring needs every row, and a page shows only a few.
         rows = conn.execute(
-            f"""SELECT id, title, company, location, is_remote, job_type, seniority, required_skills, url, source, posted_at, collected_at
+            f"""SELECT id, title, company, location, is_remote, job_type, seniority, required_skills, url, source, posted_at, collected_at, min_years
                 FROM jobs WHERE {' AND '.join(where)}""", params).fetchall()
+
+    if (country := args.get("country")) in COUNTRIES:
+        rows = [r for r in rows if open_to(r["location"], country)]
+    fits, too_far = {}, 0
+    if (years := args.get("years", type=int)) is not None:
+        fits = {r["id"]: fit(job_level(r["title"], r["seniority"], r["min_years"]), r["min_years"], years) for r in rows}
+        reachable = [r for r in rows if fits[r["id"]]]
+        too_far, rows = len(rows) - len(reachable), reachable
 
     skills = user_skills()
     jobs = [present(r, skills) for r in rows]
@@ -94,13 +105,15 @@ def list_jobs():
     if sort == "company":
         jobs.sort(key=lambda j: (j["company"] or "\uffff").lower())
     elif sort == "match_desc":
+        # Experience comes first: a job one level away needs far more matching skills to rank above one at your level.
         # A posting with one or two known skills says little, so it ranks as if it listed three: 1 of 1 sits at a third, not at 100%.
-        jobs.sort(key=lambda j: (len(j["skills_matched"]) / max(len(j["required_skills"]), 3), len(j["skills_matched"])), reverse=True)
+        jobs.sort(key=lambda j: (len(j["skills_matched"]) / max(len(j["required_skills"]), 3) * fits.get(j["id"], 1), fits.get(j["id"], 1), len(j["skills_matched"])), reverse=True)
 
     size = max(1, min(args.get("per_page", DEFAULT_PAGE_SIZE, type=int), MAX_PAGE_SIZE))
     page = max(1, args.get("page", 1, type=int))
     pages = max(1, math.ceil(len(jobs) / size))
     return jsonify({
+        "hidden_by_experience": too_far,
         "jobs": jobs[(page - 1) * size: page * size],
         "pagination": {"current_page": page, "per_page": size, "total_jobs": len(jobs), "total_pages": pages,
                        "has_next": page < pages, "has_prev": page > 1},
@@ -122,7 +135,7 @@ def filter_options():
         def distinct(column):
             return [r[0] for r in conn.execute(f"SELECT DISTINCT {column} FROM jobs WHERE {column} IS NOT NULL ORDER BY {column}")]
         places = {p for text in distinct("location") for p in text.split(", ")}
-        return jsonify({"locations": sorted(places), "job_types": distinct("job_type")})
+        return jsonify({"locations": sorted(places), "job_types": distinct("job_type"), "countries": COUNTRIES})
 
 
 @app.post("/resume/parse")
@@ -139,11 +152,11 @@ def parse_resume():
         return error_response("no_text", "There's almost no readable text in that PDF. If it's a scan, export it from the original document instead.", 422)
     result = read_resume_with_ollama(text)
     if result:
-        return jsonify({**result, "method": "ollama"})
+        return jsonify({**result, "method": "ollama", "months": resume_months(text)})
     skills = find_skills(text)
     if not skills:
         return error_response("no_skills", "No technical skills were found in that resume. You can type them in instead.", 422)
-    return jsonify({"skills": skills, "job_titles": [], "method": "keywords"})
+    return jsonify({"skills": skills, "job_titles": [], "method": "keywords", "months": resume_months(text)})
 
 
 @app.get("/search")
@@ -160,8 +173,14 @@ def start_search():
     query = " ".join(str(body.get("query") or "").split())[:100] if isinstance(body, dict) else ""
     if not query and not (isinstance(body, dict) and body.get("read_only") is True):
         return error_response("no_query", "Enter a job title to search for.", 400)
+    country = body.get("country") or None
+    if country and country not in COUNTRIES:
+        return error_response("bad_country", "Choose a country from the list.", 400)
+    years = body.get("years")
+    if years is not None and (type(years) is not int or not 0 <= years <= 10):
+        return error_response("bad_years", "Experience must be 0 to 10 years.", 400)
     try:
-        search.start(query or None)
+        search.start(query or None, country, years)
     except Busy:
         return error_response("busy", "A search is already running.", 409)
     return jsonify(search.status()), 202

@@ -74,6 +74,21 @@ def test_filters(client):
     assert listed(client, "search=100%25") == [2] and listed(client, "search=%25Eng") == []
 
 
+def test_country_and_experience(client, monkeypatch):
+    assert sorted(listed(client, "country=Italy")) == [1, 3]  # Job 3 has no location, so it isn't ruled out.
+    assert sorted(listed(client, "country=United Kingdom")) == [2, 3]
+    assert "Italy" in client.get("/filters/options").get_json()["countries"]
+    asked = []
+    monkeypatch.setattr(job_search, "SOURCES", {"S": lambda q, n, country, years: asked.append((country, years)) or iter([dict(url="u", title="Staff Engineer", company="C", location="Anywhere")])})
+    monkeypatch.setattr(api, "search", job_search.JobSearch())
+    assert client.post("/search", json={"query": "x", "country": "Narnia"}).status_code == 400
+    client.post("/search", json={"query": "x", "country": "Italy", "years": 0})
+    api.search.wait(5)
+    assert client.post("/search", json={"query": "x", "years": 99}).status_code == 400
+    assert asked == [("Italy", 0)] and 4 in listed(client) and 4 not in listed(client, "years=0") and 4 in listed(client, "years=10")
+    assert client.get("/jobs?years=0").get_json()["hidden_by_experience"] == 1
+
+
 def test_sorting(client):
     assert listed(client, "sort=company") == [1, 2, 3]
     assert listed(client, "sort=date")[1:] == [2, 1]
@@ -86,7 +101,7 @@ def test_paging(client):
 
 
 def test_filter_options_split_places(client):
-    assert client.get("/filters/options").get_json() == {"locations": ["Italy", "Leeds", "Spain", "UK"], "job_types": ["Contract", "Full-time"]}
+    assert client.get("/filters/options").get_json().items() >= {"locations": ["Italy", "Leeds", "Spain", "UK"], "job_types": ["Contract", "Full-time"]}.items()
 
 
 def test_job_detail(client):
@@ -108,13 +123,13 @@ def test_other_host_names_are_refused(client):
 
 def test_resume_with_ollama(client, model):
     model.answer = json.dumps({"skills": ["Python", "python", 3], "job_titles": ["Backend Engineer"]})
-    assert upload(client, make_pdf(LONG)).get_json() == {"skills": ["Python", "Docker"], "job_titles": ["Backend Engineer"], "method": "ollama"}
+    assert upload(client, make_pdf(LONG)).get_json() == {"skills": ["Python", "Docker"], "job_titles": ["Backend Engineer"], "method": "ollama", "months": None}
 
 
 @pytest.mark.parametrize("answer", ["not json", "[]", '{"skills": null}', '{"skills": "Python"}', '{"skills": [], "job_titles": 5}'])
 def test_resume_falls_back_when_the_model_is_no_use(client, model, answer):
     model.answer = answer
-    assert upload(client, make_pdf(LONG)).get_json() == {"skills": ["Python", "Docker"], "job_titles": [], "method": "keywords"}
+    assert upload(client, make_pdf(LONG)).get_json() == {"skills": ["Python", "Docker"], "job_titles": [], "method": "keywords", "months": None}
 
 
 def test_bad_uploads(client):
@@ -126,10 +141,10 @@ def test_bad_uploads(client):
 
 
 def feed(*jobs):
-    return lambda query, limit: iter(jobs)
+    return lambda query, limit, country=None, years=None: iter(jobs)
 
 
-def broken(query, limit):
+def broken(query, limit, country=None, years=None):
     raise ConnectionError("down")
     yield
 
@@ -173,7 +188,7 @@ def test_a_useless_model_answer_changes_nothing(client, model):
 def test_one_search_at_a_time_and_cancel(client, monkeypatch):
     started, release = threading.Event(), threading.Event()
 
-    def slow(query, limit):
+    def slow(query, limit, country=None, years=None):
         yield POSTING
         started.set()
         release.wait(5)
@@ -208,3 +223,25 @@ def test_requests_fit_the_context_and_skip_thinking(client, model):
     sent = model.calls[0]
     assert len(sent["messages"][1]["content"]) == llm.MAX_CHARS and sent["options"]["num_ctx"] == llm.CONTEXT_TOKENS
     assert sent["think"] is False and sent["format"]["required"]
+
+
+def test_experience_outranks_skills(client):
+    with db.connect() as conn:
+        for n, (title, text) in enumerate([("Developer", "3+ years of experience"), ("Junior Developer", ""), ("Developer", "1 year of experience")], 20):
+            db.save_job(conn, dict(url=f"e{n}", title=title, company=str(n), description=text, source="T", read_by="keywords",
+                                   required_skills=["Python", "Go", "SQL"] if n == 20 else ["Python", "Go", "Rust"]))
+    jobs = [j for j in client.get("/jobs?skills=Python,Go,SQL&years=1").get_json()["jobs"] if j["title"].endswith("eveloper")]
+    assert [(j["level"], j["match_score_int"]) for j in jobs] == [("entry", 66), ("entry", 66), ("mid", 100)]
+    assert "mid" not in [j["level"] for j in client.get("/jobs?years=0").get_json()["jobs"]]
+
+
+def test_an_older_database_is_upgraded(tmp_path, monkeypatch):
+    path = tmp_path / "old.db"
+    old = db.sqlite3.connect(path)
+    old.executescript(db.SCHEMA.replace("    min_years INTEGER,\n", ""))
+    old.execute("INSERT INTO jobs (url, title, description, source) VALUES ('u', 'T', '5+ years of experience', 'S')")
+    old.commit()
+    old.close()
+    monkeypatch.setattr(config, "DB_PATH", path)
+    with db.connect() as conn:
+        assert conn.execute("SELECT min_years FROM jobs").fetchone()[0] == 5

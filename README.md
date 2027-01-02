@@ -35,9 +35,16 @@ The app notices it by itself. On a laptop with an 8 GB graphics card, this model
 | Collect | `feeds.py`, `job_search.py` | Asks two public job feeds for a job title and stores each posting |
 | Read | `extractor.py`, `resume_parser.py` | Ollama, or keyword matching, finds the skills in postings and in your resume |
 | Compare | `skills.py` | Score = skills you have ÷ skills the job asks for. "React.js" and "React" count as the same skill |
+| Fit | `experience.py`, `places.py` | Hides jobs that ask for too much experience or aren't open to your country |
 | Show | `api.py`, `web/` | A local web app |
 
-Only the job title you search for is sent to the job sites.
+Only the job title, and the country and experience level if you set them, are sent to the job sites.
+
+### Which jobs you see
+
+- **Experience comes first.** Your years of work are read from the dates in your resume, and you can change them. A job's level comes from its title and the years it asks for, because job sites often label "5+ years" jobs as junior. Jobs more than one level away, or asking for over 2 years more than you have, are hidden. Jobs at your level rank above ones a step away unless those match your skills far better.
+- **Country.** Choose where you can work from, and you only see jobs open to people there.
+- **Related skills count.** If you know PostgreSQL, a job asking for SQL isn't a gap. The list is in `skill_implies.json`.
 
 ## Where jobs come from
 
@@ -51,7 +58,7 @@ python wellfound_scraper.py --limit 30   # opens a browser for you to log in
 
 Y Combinator shows visitors only about 30 jobs, so expect a few matches per search.
 
-You can also search from a terminal: `python job_search.py "backend engineer"`.
+You can also search from a terminal: `python job_search.py "backend engineer" --country Germany --years 3`.
 
 ## Settings
 

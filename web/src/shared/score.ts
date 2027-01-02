@@ -1,4 +1,5 @@
 import aliases from "../../../skill_aliases.json";
+import implies from "../../../skill_implies.json";
 
 /** Mirrors canonical() and score() in skills.py, using the same alias file. */
 export function canonical(skill: string) {
@@ -7,7 +8,8 @@ export function canonical(skill: string) {
 }
 
 export function score(jobSkills: string[], userSkills: string[]) {
-  const mine = new Set(userSkills.map(canonical));
+  const known = userSkills.map(canonical);
+  const mine = new Set([...known, ...known.flatMap((k) => (Object.hasOwn(implies, k) ? implies[k as keyof typeof implies] : []))]);
   const seen = new Set<string>();
   const matched: string[] = [];
   const missing: string[] = [];

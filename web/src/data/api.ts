@@ -30,6 +30,8 @@ export const apiSource: JobSource = {
     if (q.jobType) p.set("job_type", q.jobType);
     if (q.remoteOnly) p.set("remote_only", "true");
     if (q.minScore) p.set("min_score", String(q.minScore));
+    if (q.country) p.set("country", q.country);
+    if (q.years) p.set("years", q.years);
     return request(`/jobs?${p}`, { signal });
   },
   job: (id, skills, signal) =>
@@ -37,7 +39,7 @@ export const apiSource: JobSource = {
   options: (signal) => request("/filters/options", { signal }),
   health: (signal) => request("/health", { signal }),
   searchStatus: () => request("/search"),
-  startSearch: (query) => post("/search", query === null ? { read_only: true } : { query }),
+  startSearch: (query, country, years) => post("/search", query === null ? { read_only: true } : { query, country, years: years ? Number(years) : null }),
   cancelSearch: () => post("/search/cancel", {}),
   parseResume(file, signal) {
     const body = new FormData();

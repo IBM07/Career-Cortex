@@ -16,7 +16,13 @@ function place(j: Job) {
   const all = where.split(", ");
   return `Remote, ${all.length > 4 ? `${all.slice(0, 3).join(", ")} and ${all.length - 3} more` : where}`.replace("Anywhere", "anywhere");
 }
-export const jobFacts = (j: Job) => [place(j), known(j.seniority), known(j.job_type)].filter((v): v is string => !!v);
+const LEVEL = { entry: "Entry-level", mid: "Mid-level", senior: "Senior", lead: "Lead or above" };
+/** What the job asks for. Falls back to the site's label when the server didn't work it out. */
+const asks = (j: Job) => {
+  const level = j.level ? LEVEL[j.level] : known(j.seniority);
+  return j.min_years ? `${level ?? "Experience"}, ${j.min_years}+ ${j.min_years === 1 ? "year" : "years"}` : level;
+};
+export const jobFacts = (j: Job) => [place(j), asks(j), known(j.job_type)].filter((v): v is string => !!v);
 export const companyOf = (j: Job) => known(j.company) ?? "Company not listed";
 
 /** With one or two known skills, even 100% says little. */

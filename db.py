@@ -5,6 +5,7 @@ import threading
 from contextlib import contextmanager
 
 import config
+from experience import min_years
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS jobs (
@@ -21,20 +22,23 @@ CREATE TABLE IF NOT EXISTS jobs (
     read_by TEXT CHECK (read_by IN ('keywords', 'ollama')),
     source TEXT NOT NULL,
     posted_at TEXT,
+    min_years INTEGER,
     collected_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
 );
 """
 FIELDS = ("url", "title", "description", "company", "location", "is_remote", "job_type", "seniority",
-          "required_skills", "read_by", "source", "posted_at")
+          "required_skills", "read_by", "source", "posted_at", "min_years")
 
 
 _setup = threading.Lock()
+_checked = set()
 
 
 def _create():
     """Create the file and table. One thread at a time: switching to WAL fails if two connections try at once."""
     with _setup:
-        if config.DB_PATH.exists() and config.DB_PATH.stat().st_size:
+        exists = config.DB_PATH.exists() and config.DB_PATH.stat().st_size
+        if exists and config.DB_PATH in _checked:
             return
         config.DB_PATH.parent.mkdir(parents=True, exist_ok=True)
         conn = sqlite3.connect(config.DB_PATH, timeout=15)
@@ -42,6 +46,13 @@ def _create():
             # WAL lets the app read while a search is writing. The file remembers it.
             conn.execute("PRAGMA journal_mode = WAL")
             conn.executescript(SCHEMA)
+            if exists and "min_years" not in [c[1] for c in conn.execute("PRAGMA table_info(jobs)")]:
+                # A database from before jobs recorded the experience they ask for.
+                with conn:
+                    conn.execute("ALTER TABLE jobs ADD COLUMN min_years INTEGER")
+                    rows = conn.execute("SELECT id, description FROM jobs").fetchall()
+                    conn.executemany("UPDATE jobs SET min_years = ? WHERE id = ?", [(min_years(text), i) for i, text in rows])
+            _checked.add(config.DB_PATH)
         finally:
             conn.close()
 
@@ -72,6 +83,7 @@ def save_job(conn, job):
         conn.execute("UPDATE jobs SET location = ? WHERE id = ?", (", ".join(places) or None, twin["id"]))
         return False
     row = {**dict.fromkeys(FIELDS), "description": "", "is_remote": False, "required_skills": [], **job}
+    row["min_years"] = min_years(row["description"])
     row["is_remote"] = int(bool(row["is_remote"]))
     row["required_skills"] = json.dumps(row["required_skills"], ensure_ascii=False)
     names = ", ".join(FIELDS)

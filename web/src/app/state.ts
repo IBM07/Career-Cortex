@@ -59,11 +59,24 @@ export function useSearch(source: JobSource, onChange: () => void) {
 
   return {
     status, error, running,
-    start: useCallback((query: string | null) => call(() => source.startSearch(query)), [call, source]),
+    start: useCallback((query: string | null, country = "", years = "") => call(() => source.startSearch(query, country, years)), [call, source]),
     cancel: useCallback(() => call(() => source.cancelSearch()), [call, source]),
   };
 }
 export type Search = ReturnType<typeof useSearch>;
+
+/** What the "Find jobs" form needs, wherever it is shown. */
+export interface Find {
+  search: Search;
+  title: string;
+  setTitle: (t: string) => void;
+  suggestions: string[];
+  country: string;
+  setCountry: (c: string) => void;
+  countries: string[];
+  years: string;
+  setYears: (y: string) => void;
+}
 
 export type Patch = Record<string, string | null>;
 
@@ -86,7 +99,7 @@ export function useUrl() {
 }
 
 const SORTS: Sort[] = ["match_desc", "date", "company"];
-export function readQuery(p: URLSearchParams, skills: string[]): JobQuery {
+export function readQuery(p: URLSearchParams, skills: string[], country: string, years: string): JobQuery {
   const sort = p.get("sort") as Sort;
   const int = (k: string, lo: number, hi: number) => Math.min(hi, Math.max(lo, parseInt(p.get(k) ?? "", 10) || lo));
   return {
@@ -96,6 +109,8 @@ export function readQuery(p: URLSearchParams, skills: string[]): JobQuery {
     jobType: p.get("type") ?? "",
     remoteOnly: p.get("remote") === "1",
     minScore: int("min", 0, 100),
+    country,
+    years,
     sort: SORTS.includes(sort) ? sort : "match_desc",
     page: int("page", 1, 1e6),
   };

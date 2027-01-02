@@ -2,6 +2,7 @@
 /*
 !/web
 !/skill_aliases.json
+!/skill_implies.json
 !/vercel.json
 /web/node_modules
 /web/dist

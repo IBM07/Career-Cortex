@@ -3,7 +3,7 @@ import { JobRow } from "../shared/JobRow";
 import type { FilterOptions, Health, JobQuery, JobSource } from "../shared/types";
 import { FindJobs, SearchProgress } from "./FindJobs";
 import { LoadError, Notice } from "./Notice";
-import { useLoad, type Patch, type Search } from "./state";
+import { useLoad, type Find, type Patch } from "./state";
 
 const RESET: Patch = { q: null, location: null, type: null, remote: null, min: null, sort: null, page: null };
 
@@ -78,7 +78,7 @@ function Filters({ q, options, set }: { q: JobQuery; options: FilterOptions | nu
 interface Props {
   source: JobSource;
   health: Health | null;
-  find: { search: Search; title: string; setTitle: (t: string) => void; suggestions: string[] };
+  find: Find;
   /** Changes when a search adds jobs. */
   rev: number;
   query: JobQuery;
@@ -91,6 +91,7 @@ export function MatchesView({ source, health, find, rev, query, set }: Props) {
   const [narrow] = useState(() => matchMedia("(max-width: 60rem)").matches);
   const top = useRef<HTMLHeadingElement>(null);
   const page = jobs.data?.pagination;
+  const hidden = jobs.data?.hidden_by_experience ?? 0;
   const filtered = !!(query.search || query.location || query.jobType || query.remoteOnly || query.minScore);
   const go = (n: number) => {
     set({ page: n > 1 ? String(n) : null });
@@ -113,6 +114,8 @@ export function MatchesView({ source, health, find, rev, query, set }: Props) {
         <p className="matches-skills">
           {query.skills.length ? <>Against {query.skills.length} {query.skills.length === 1 ? "skill" : "skills"}: {query.skills.slice(0, 8).join(", ")}{query.skills.length > 8 && ` and ${query.skills.length - 8} more`}. </> : "Without your skills, every job scores 0%. "}
           <button type="button" className="link" onClick={() => set({ view: null })}>{query.skills.length ? "Edit skills" : "Add skills"}</button>
+          {query.country && <> Showing only jobs open to people in {query.country}.</>}
+          {hidden > 0 && <> {hidden.toLocaleString()} {hidden === 1 ? "job is" : "jobs are"} hidden, because {hidden === 1 ? "it is" : "they are"} too far from your experience.</>}
         </p>
         </div>
         <FindJobs {...find} />
@@ -144,7 +147,7 @@ export function MatchesView({ source, health, find, rev, query, set }: Props) {
           </Notice>
         ) : (
           !find.search.running && (
-            <Notice title="No jobs collected yet.">
+            <Notice title={health?.database.jobs ? "None of the jobs collected so far fit you." : "No jobs collected yet."}>
               <p>Enter a job title above and choose Find jobs. It takes about half a minute.</p>
             </Notice>
           )

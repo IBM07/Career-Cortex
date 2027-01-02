@@ -9,6 +9,7 @@ import db
 import extractor
 import llm
 from feeds import SOURCES
+from places import COUNTRIES
 
 log = logging.getLogger(__name__)
 
@@ -37,15 +38,15 @@ class JobSearch:
         with self._lock:
             self._state.update(changes)
 
-    def start(self, query=None):
-        """Search for `query`. With no query, only read jobs that are already stored."""
+    def start(self, query=None, country=None, years=None):
+        """Search for `query`, limited to jobs open to people in `country` with `years` of experience. With no query, only read jobs that are already stored."""
         with self._lock:
             if self._state["stage"] in ("collecting", "reading"):
                 raise Busy
             self._cancel.clear()
             self._state = {"stage": "collecting" if query else "reading", "query": query, "source": None,
                            "found": 0, "added": 0, "read": 0, "to_read": 0, "ollama_stopped": False, "failed_sources": []}
-            self._thread = threading.Thread(target=self._run, args=(query,), daemon=True)
+            self._thread = threading.Thread(target=self._run, args=(query, country, years), daemon=True)
         self._thread.start()
 
     def cancel(self):
@@ -55,10 +56,10 @@ class JobSearch:
         if self._thread:
             self._thread.join(timeout)
 
-    def _run(self, query):
+    def _run(self, query, country, years):
         try:
             if query:
-                self._collect(query)
+                self._collect(query, country, years)
             if not self._cancel.is_set():
                 self._read()
             self._set(stage="cancelled" if self._cancel.is_set() else "done", source=None)
@@ -66,14 +67,14 @@ class JobSearch:
             log.exception("Search failed")
             self._set(stage="failed", source=None)
 
-    def _collect(self, query):
+    def _collect(self, query, country=None, years=None):
         found = added = 0
         for name, fetch in SOURCES.items():
             if self._cancel.is_set():
                 return
             self._set(source=name)
             try:
-                for job in fetch(query, config.JOBS_PER_SOURCE):
+                for job in fetch(query, config.JOBS_PER_SOURCE, country, years):
                     if self._cancel.is_set():
                         return
                     found += 1
@@ -112,8 +113,11 @@ class JobSearch:
 def main():
     parser = argparse.ArgumentParser(description="Collect remote jobs that match a search.")
     parser.add_argument("query", help='what to search for, such as "backend engineer"')
+    parser.add_argument("--country", choices=COUNTRIES, metavar="NAME", help='where you can work from, such as "Germany"')
+    parser.add_argument("--years", type=int, choices=range(11), metavar="N", help="your years of experience, 0 to 10")
+    args = parser.parse_args()
     search = JobSearch()
-    search.start(parser.parse_args().query)
+    search.start(args.query, args.country, args.years)
     last = None
     while True:
         s = search.status()

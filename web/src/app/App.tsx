@@ -30,7 +30,18 @@ export function App({ source }: { source: JobSource }) {
   });
   const [title, setTitle] = useStored("career-cortex.title", "");
   const [suggestions, setSuggestions] = useState<string[]>([]);
-  const find = { search, title, setTitle, suggestions };
+  const options = useLoad("countries", (signal) => source.options(signal));
+  const [country, saveCountry] = useStored("career-cortex.country", "");
+  const setCountry = (c: string) => {
+    saveCountry(c);
+    set({ page: null }, true);
+  };
+  const [years, saveYears] = useStored("career-cortex.years", "");
+  const setYears = (y: string) => {
+    saveYears(y);
+    set({ page: null }, true);
+  };
+  const find = { search, title, setTitle, suggestions, country, setCountry, countries: options.data?.countries ?? [], years, setYears };
   useEffect(() => {
     addEventListener("focus", retry);
     return () => removeEventListener("focus", retry);
@@ -58,9 +69,9 @@ export function App({ source }: { source: JobSource }) {
         <Status health={health.data} offline={!!health.error} />
       </header>
       {view === "resume" ? (
-        <ResumeView source={source} health={health.data} recheck={retry} find={find} onTitles={(t) => { setSuggestions(t); if (t[0]) setTitle(t[0]); }} skills={skills} setSkills={setSkills} onCompare={() => go("matches")} />
+        <ResumeView source={source} health={health.data} recheck={retry} find={find} onRead={(r) => { setSuggestions(r.job_titles); if (r.job_titles[0]) setTitle(r.job_titles[0]); if (r.months !== null) setYears(String(Math.min(10, Math.floor(r.months / 12)))); }} skills={skills} setSkills={setSkills} onCompare={() => go("matches")} />
       ) : (
-        <MatchesView source={source} health={health.data} find={find} rev={rev} query={readQuery(params, skills)} set={set} />
+        <MatchesView source={source} health={health.data} find={find} rev={rev} query={readQuery(params, skills, country, years)} set={set} />
       )}
       {jobId > 0 && <JobSheet key={jobId} id={jobId} skills={skills} source={source} onClose={() => set({ job: null })} />}
     </>

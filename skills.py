@@ -6,6 +6,8 @@ import config
 
 # Shared with the web app (web/src/shared/score.ts), so both score the same way.
 ALIASES = json.loads((config.ROOT / "skill_aliases.json").read_text(encoding="utf-8"))
+# Skills that come with another one: nobody knows PostgreSQL without SQL.
+IMPLIES = json.loads((config.ROOT / "skill_implies.json").read_text(encoding="utf-8"))
 
 VOCABULARY = """
 Python, Java, JavaScript, TypeScript, C++, C#, Go, Rust, Ruby, PHP, Swift, Kotlin, Scala, Elixir, Perl, MATLAB, Solidity,
@@ -57,6 +59,7 @@ def specific_skills(values):
 def score(job_skills, user_skills):
     """(score, matched, missing): the share of the job's skills you have, rounded down."""
     mine = {canonical(s) for s in user_skills}
+    mine |= {implied for s in mine for implied in IMPLIES.get(s, ())}
     wanted = unique_skills(job_skills)
     matched = [s for s in wanted if canonical(s) in mine]
     missing = [s for s in wanted if canonical(s) not in mine]

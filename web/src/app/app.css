@@ -33,6 +33,7 @@ html { scrollbar-gutter: stable; }
 .next h2 { margin-bottom: 1.25rem; font-size: var(--t-h3); font-weight: 700; letter-spacing: -0.02em; }
 .next-note { margin-top: 0.75rem; font-size: var(--t-sm); color: var(--ink-3); }
 .compare { width: 100%; margin-top: 1.5rem; white-space: normal; }
+.find-who { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); gap: 1rem; margin-bottom: 1rem; }
 .find-more { margin-top: 0.4rem; font-size: 0.9375rem; color: var(--ink-2); }
 .find-more .link { color: var(--ink); }
 .progress { position: relative; display: flex; align-items: baseline; justify-content: space-between; gap: 1.5rem; padding: 0.9rem 0; font-size: 0.9375rem; color: var(--ink-2); font-variant-numeric: tabular-nums; }

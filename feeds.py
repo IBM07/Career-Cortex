@@ -1,13 +1,17 @@
 """Public job feeds. Both allow programs to read them, and ask to be credited with a link to the original posting."""
 import re
+import time
 from datetime import datetime, timezone
 
 import requests
 from bs4 import BeautifulSoup
 
+from experience import fit, job_level, level_for, min_years
+from places import open_to, place
 from skills import find_skills
 
 TIMEOUT = 25
+MAX_PAGES = 5
 BLOCKS = ("p", "div", "li", "ul", "ol", "br", "h1", "h2", "h3", "h4", "h5", "h6", "section", "tr")
 
 
@@ -23,9 +27,25 @@ def html_to_text(html):
 
 
 def _get(url, params):
-    res = requests.get(url, params=params, timeout=TIMEOUT, headers={"User-Agent": "career-cortex"})
+    for wait in (5, 15, None):
+        res = requests.get(url, params=params, timeout=TIMEOUT, headers={"User-Agent": "career-cortex"})
+        if res.status_code != 429 or wait is None:
+            break
+        asked = res.headers.get("Retry-After", "")
+        time.sleep(min(int(asked), 30) if asked.isdigit() else wait)
     res.raise_for_status()
     return res.json()
+
+
+def _get_for_country(url, params, key, country):
+    """Jobs for one country. A site that doesn't know the country answers 400: then take all its jobs, and let the caller check each location."""
+    if country:
+        try:
+            return _get(url, {**params, key: country}).get("jobs") or []
+        except requests.HTTPError as err:
+            if err.response.status_code != 400:
+                raise
+    return _get(url, params).get("jobs") or []
 
 
 def _first(value):
@@ -34,7 +54,7 @@ def _first(value):
 
 def _type(value):
     text = _first(value)
-    return text.replace("_", " ").replace("-", " ").capitalize().replace("Full time", "Full-time").replace("Part time", "Part-time") if text else None
+    return text.replace("_", " ").replace("-", " ").capitalize().replace("Full time", "Full-time").replace("Part time", "Part-time").replace("Contractor", "Contract") if text else None
 
 
 def _time(value):
@@ -49,25 +69,53 @@ def _time(value):
     return when.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def himalayas(query, limit):
-    seen, page = 0, 1
-    while seen < limit:
-        jobs = _get("https://himalayas.app/jobs/api/search", {"q": query, "page": page}).get("jobs") or []
+# Which labels to ask for, best first. The labels are loose, so neighbours are included and each job is checked afterwards.
+LABELS = {"entry": ["Entry-level", "Mid-level"], "mid": ["Mid-level", "Entry-level,Senior"],
+          "senior": ["Senior", "Mid-level,Manager,Director"], "lead": ["Manager,Director,Executive", "Senior"]}
+
+
+def suits(title, label, text, years):
+    """True if someone with this many years of experience could apply. None means they didn't say."""
+    asks = min_years(text)
+    return years is None or fit(job_level(title, label, asks), asks, years) > 0
+
+
+def himalayas(query, limit, country=None, years=None):
+    found = {}
+    for label in LABELS[level_for(years)] if years is not None else [None]:
+        for job in _himalayas(query, limit - len(found), country, years, label):
+            if job["url"] not in found:
+                found[job["url"]] = job
+                yield job
+        if len(found) >= limit:
+            return
+
+
+def _himalayas(query, limit, country, years, label):
+    kept = 0
+    extra = {"seniority": label} if label else {}
+    for page in range(1, MAX_PAGES + 1):
+        jobs = _get_for_country("https://himalayas.app/jobs/api/search", {"q": query, "page": page, **extra}, "country", country)
+        # Best matches come first, so a page with none means the rest only drift further away.
+        jobs = [j for j in jobs if is_relevant(query, j["title"], html_to_text(j.get("description")))]
         if not jobs:
             return
-        for j in jobs[: limit - seen]:
+        jobs = [j for j in jobs if not country or open_to(", ".join(map(place, j.get("locationRestrictions") or [])), country)]
+        jobs = [j for j in jobs if suits(j["title"], _first(j.get("seniority")), html_to_text(j.get("description")), years)]
+        for j in jobs[: limit - kept]:
             yield {
                 "url": j["guid"], "title": j["title"], "company": j.get("companyName"),
-                "location": ", ".join(j.get("locationRestrictions") or []) or "Anywhere", "is_remote": True,
+                "location": ", ".join(dict.fromkeys(map(place, j.get("locationRestrictions") or []))) or "Anywhere", "is_remote": True,
                 "job_type": _type(j.get("employmentType")), "seniority": _first(j.get("seniority")),
                 "description": html_to_text(j.get("description")),
                 "posted_at": _time(j.get("pubDate")),
             }
-        seen += len(jobs)
-        page += 1
+        kept += len(jobs)
+        if kept >= limit:
+            return
 
 
-SAME_ROLE = {"developer": "engineer", "dev": "engineer", "engineers": "engineer", "developers": "engineer"}
+SAME_ROLE = {"developer": "engineer", "dev": "engineer", "engineers": "engineer", "developers": "engineer", "engineering": "engineer"}
 
 
 def _words(text):
@@ -82,21 +130,27 @@ def is_relevant(query, title, text):
     return missing <= skills and missing <= _words(text)
 
 
-def jobicy(query, limit):
+JOBICY_NAMES = {"United States": "usa", "United Kingdom": "uk", "United Arab Emirates": "uae"}
+
+
+def jobicy(query, limit, country=None, years=None):
     # Jobicy also matches parts of words ("ai" in "maintain"), so ask for its maximum and keep what fits.
-    data = _get("https://jobicy.com/api/jobs", {"tag": query, "count": 100})
     kept = 0
-    for j in data.get("jobs") or []:
+    slug = country and JOBICY_NAMES.get(country, country.lower().replace(" ", "-"))
+    for j in _get_for_country("https://jobicy.com/api/jobs", {"tag": query, "count": 100}, "geo", slug):
         text = html_to_text(j.get("jobDescription"))
         if kept == limit:
             return
         if not is_relevant(query, html_to_text(j["jobTitle"]), text):
             continue
+        location = ", ".join(p.strip() for p in (j.get("jobGeo") or "").split(",") if p.strip()) or "Anywhere"
+        label = level if (level := _first(j.get("jobLevel"))) != "Any" else None
+        if country and not open_to(location, country) or not suits(html_to_text(j["jobTitle"]), label, text, years):
+            continue
         kept += 1
         yield {
             "url": j["url"], "title": html_to_text(j["jobTitle"]), "company": html_to_text(j.get("companyName")) or None,
-            "location": ", ".join(p.strip() for p in (j.get("jobGeo") or "").split(",") if p.strip()) or "Anywhere",
-            "is_remote": True, "job_type": _type(j.get("jobType")), "seniority": level if (level := _first(j.get("jobLevel"))) != "Any" else None,
+            "location": location, "is_remote": True, "job_type": _type(j.get("jobType")), "seniority": label,
             "description": text, "posted_at": _time(j.get("pubDate")),
         }
 

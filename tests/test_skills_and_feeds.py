@@ -1,9 +1,12 @@
+import datetime
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
 import db
+import experience
 import feeds
+import places
 import skills
 from skills import find_skills, score
 
@@ -41,7 +44,7 @@ def test_himalayas_pages_until_the_limit(monkeypatch):
 
     def get(url, params):
         calls.append(params["page"])
-        return {"jobs": [{"guid": f"u{params['page']}-{i}", "title": "T", "companyName": "C", "pubDate": 1767312000,
+        return {"jobs": [{"guid": f"u{params['page']}-{i}", "title": "Dev", "companyName": "C", "pubDate": 1767312000,
                           "locationRestrictions": ["Spain", "Peru"], "employmentType": "Full Time", "seniority": ["Senior"],
                           "description": "<p>One</p><script>x</script><ul><li>Two</li></ul>"} for i in range(20)]}
     monkeypatch.setattr(feeds, "_get", get)
@@ -115,3 +118,75 @@ def test_resume_skills_the_model_skipped_are_added(monkeypatch):
     monkeypatch.setattr(llm, "status", lambda: (True, True))
     monkeypatch.setattr(llm, "ask", lambda *a: {"skills": ["Golang", "Apache Kafka"], "job_titles": ["Backend Engineer"]})
     assert resume_parser.read_resume_with_ollama("Go, Kafka and gRPC services")["skills"] == ["Golang", "Apache Kafka", "gRPC"]
+
+
+@pytest.mark.parametrize("location, country, fits", [
+    ("EMEA", "United Arab Emirates", True), ("UAE", "United Arab Emirates", True), ("Anywhere", "Peru", True), (None, "Peru", True),
+    ("Europe", "United Arab Emirates", False), ("USA", "United Arab Emirates", False), ("Canada, UK, USA", "United Kingdom", True),
+    ("APAC", "India", True), ("LATAM", "Mexico", True), ("San Francisco, CA, US / Remote (US)", "United States", True),
+    ("Seattle, WA", "United States", True), ("Seattle, WA", "Canada", False), ("Remote", "India", True), ("Guinea-Bissau", "Guinea", False),
+])
+def test_open_to(location, country, fits):
+    assert places.open_to(location, country) is fits
+
+
+@pytest.mark.parametrize("title, label, years, expected", [
+    ("Principal AI Engineer", "Mid-level", None, "lead"), ("Sr. Developer", None, 2, "senior"), ("Software Engineer", "Entry-Level, Junior", 5, "senior"),
+    ("AI Engineer", "Mid-level", None, "mid"), ("AI Engineer", None, None, None), ("Junior Developer", "Senior", 1, "entry"), ("Product Manager", "Mid-level", None, "mid"),
+    ("International Sales", None, None, None), ("Lead Generation Specialist", "Entry-level", None, "entry"),
+])
+def test_job_level(title, label, years, expected):
+    assert experience.job_level(title, label, years) == expected
+
+
+@pytest.mark.parametrize("text, years", [
+    ("5+ years of backend experience", 5), ("2+ years with LLMs\n5+ years in engineering", 5), ("3\u20136+ years in a customer-facing role", 3),
+    ("At least one year of experience", 1), ("5 or more years in sales", 5), ("8 plus years of AI", 8), ("Experience\n3+ years", 3), ("10+ years of product experience", 10),
+    ("For over ten years we have had great experience", None), ("Equity vests over four years", None), ("Every five years, a paid sabbatical", None),
+    ("shaped the internet over the last 25 years", None), ("15\u201320 days per year", None), ("No dates here", None),
+])
+def test_min_years(text, years):
+    assert experience.min_years(text) == years
+
+
+def test_resume_months():
+    today = datetime.date(2027, 1, 2)
+    text = """Jo\nProfessional Experience\nIntern Nov 2026 \u2013 Dec 2026\nDev Jul 2026 - Oct 2026\nOther 08/2026 - 09/2026\nJunior Dec 2025 \u2013 Feb 2026
+Technical Skills\nPython\nProjects\nThing Jan 2020 - Jan 2024\nEducation\nUni 2016 - 2020"""
+    assert experience.resume_months(text, today) == 9
+    assert experience.resume_months("WORK EXPERIENCE\nDev, Acme, 2023 - Present", today) == 49
+    assert experience.resume_months("Skills\nPython", today) is None
+
+
+def test_fit_hides_what_is_out_of_reach():
+    assert experience.fit("lead", None, 0) == experience.fit("senior", None, 1) == experience.fit("mid", 3, 0) == 0
+    assert experience.fit("entry", 1, 0) == 1 > experience.fit("mid", 2, 0) > 0
+    assert experience.fit("lead", None, 7) and not experience.fit("entry", None, 7)
+
+
+def test_known_skills_bring_others():
+    assert skills.score(["SQL", "JavaScript", "React"], ["Postgres", "Next.js"])[0] == 100
+    assert skills.score(["PostgreSQL"], ["SQL"])[0] == 0
+
+
+class Reply:
+    def __init__(self, status, jobs=()):
+        self.status_code, self.headers, self.jobs = status, {"Retry-After": "2"}, list(jobs)
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise feeds.requests.HTTPError(response=self)
+
+    def json(self):
+        return {"jobs": self.jobs}
+
+
+def test_busy_sites_are_retried_and_unknown_countries_still_work(monkeypatch):
+    def job(title, *places):
+        return {"guid": title, "title": title, "locationRestrictions": list(places), "seniority": ["Mid-level"], "description": "x"}
+    jobs = [job("Dev A", "Congo, The Democratic Republic of the"), job("Dev B", "Spain"), job("Dev C"), job("Staff Dev", "DR Congo")]
+    waits, replies = [], [Reply(429), Reply(400), Reply(200, jobs)]
+    monkeypatch.setattr(feeds.time, "sleep", waits.append)
+    monkeypatch.setattr(feeds.requests, "get", lambda *a, **k: replies.pop(0) if replies else Reply(200))
+    found = list(feeds.himalayas("dev", 10, "DR Congo", 0))
+    assert [j["title"] for j in found] == ["Dev A", "Dev C"] and waits == [2]

@@ -8,13 +8,16 @@ import config
 import db
 import extractor
 import llm
-from feeds import SOURCES
+from company_feeds import companies
+from feeds import FEEDS
 from places import COUNTRIES
 
 log = logging.getLogger(__name__)
 
 
 MAX_MISSES = 5
+# Company sites go first: when a job is on several, the company's own page is the one to keep.
+SOURCES = {db.OWN_SITE: companies, **FEEDS}
 
 
 class Busy(Exception):
@@ -28,7 +31,7 @@ class JobSearch:
         self._lock = threading.Lock()
         self._cancel = threading.Event()
         self._thread = None
-        self._state = {"stage": "idle", "query": None, "source": None, "found": 0, "added": 0, "read": 0, "to_read": 0, "ollama_stopped": False, "failed_sources": []}
+        self._state = {"stage": "idle", "query": None, "source": None, "progress": None, "found": 0, "added": 0, "read": 0, "to_read": 0, "ollama_stopped": False, "failed_sources": []}
 
     def status(self):
         with self._lock:
@@ -44,7 +47,7 @@ class JobSearch:
             if self._state["stage"] in ("collecting", "reading"):
                 raise Busy
             self._cancel.clear()
-            self._state = {"stage": "collecting" if query else "reading", "query": query, "source": None,
+            self._state = {"stage": "collecting" if query else "reading", "query": query, "source": None, "progress": None,
                            "found": 0, "added": 0, "read": 0, "to_read": 0, "ollama_stopped": False, "failed_sources": []}
             self._thread = threading.Thread(target=self._run, args=(query, country, years), daemon=True)
         self._thread.start()
@@ -72,11 +75,14 @@ class JobSearch:
         for name, fetch in SOURCES.items():
             if self._cancel.is_set():
                 return
-            self._set(source=name)
+            self._set(source=name, progress=None)
             try:
                 for job in fetch(query, config.JOBS_PER_SOURCE, country, years):
                     if self._cancel.is_set():
                         return
+                    if isinstance(job, str):
+                        self._set(progress=job)
+                        continue
                     found += 1
                     with db.connect() as conn:
                         added += db.save_job(conn, extractor.with_keywords({**job, "source": name}))
@@ -111,7 +117,7 @@ class JobSearch:
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Collect remote jobs that match a search.")
+    parser = argparse.ArgumentParser(description="Collect jobs that match a search.")
     parser.add_argument("query", help='what to search for, such as "backend engineer"')
     parser.add_argument("--country", choices=COUNTRIES, metavar="NAME", help='where you can work from, such as "Germany"')
     parser.add_argument("--years", type=int, choices=range(11), metavar="N", help="your years of experience, 0 to 10")

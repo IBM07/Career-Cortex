@@ -136,7 +136,7 @@ export function ResumeView({ source, health, recheck, find, onRead, skills, setS
         <div className="next">
           <h2>Find jobs</h2>
           <FindJobs {...find} onStart={onCompare} />
-          <p className="next-note">This searches Himalayas and Jobicy. Only the job title, country and experience level are sent to them.</p>
+          <p className="next-note">This searches the job pages of over 100 companies, then Himalayas and Jobicy. Those two are sent the job title, country and experience level. Companies are only asked for their job lists, some of them by country.</p>
           <SearchProgress search={find.search} />
           {health?.database.ok && health.database.jobs > 0 && (
             <button type="button" className="btn btn-quiet compare" onClick={onCompare}>

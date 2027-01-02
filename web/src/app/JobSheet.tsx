@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo, useRef } from "react";
 import { CopyButton } from "../shared/CopyButton";
-import { companyOf, formatDate, isThin, jobFacts, Score } from "../shared/JobRow";
+import { companyOf, formatDate, isThin, jobFacts, onCompanySite, Score } from "../shared/JobRow";
 import { SkillMark } from "../shared/skills";
 import type { JobDetail, JobSource } from "../shared/types";
 import { LoadError } from "./Notice";
@@ -36,13 +36,13 @@ function Body({ job }: { job: JobDetail }) {
   return (
     <>
       <h2 className="sheet-title" id="sheet-title">{job.title}</h2>
-      <p className="row-meta"><strong>{companyOf(job)}</strong>{jobFacts(job).map((f) => <span key={f}>{f}</span>)}{date && <span>Posted {date}</span>}<span>Found on {job.source}</span></p>
+      <p className="row-meta"><strong>{companyOf(job)}</strong>{jobFacts(job).map((f) => <span key={f}>{f}</span>)}{date && <span>Posted {date}</span>}<span>Found on {onCompanySite(job) ? "the company's job page" : job.source}</span></p>
       <div className="sheet-score">
         <Score job={job} large />
         <p>{n ? <>You have <strong>{job.skills_matched.length} of the {n}</strong> {n === 1 ? "skill" : "skills"} found in this posting.{isThin(job) && " That's too few to be sure, so read it yourself."}</> : "No required skills were found in this posting, so there's nothing to score."}</p>
       </div>
       <div className="sheet-actions">
-        {url && <a className="btn btn-red" href={url} target="_blank" rel="noreferrer noopener">Apply on {job.source}<span className="sr-only"> (opens in a new tab)</span></a>}
+        {url && <a className="btn btn-red" href={url} target="_blank" rel="noreferrer noopener">Apply on {onCompanySite(job) ? "the company's site" : job.source}<span className="sr-only"> (opens in a new tab)</span></a>}
         <CopyButton text={summary} label="Copy summary" />
       </div>
       {job.skills_matched.length > 0 && (

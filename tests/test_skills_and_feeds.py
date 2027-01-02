@@ -2,7 +2,9 @@ import datetime
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
+import requests
 
+import company_feeds
 import db
 import experience
 import feeds
@@ -71,9 +73,19 @@ def test_jobicy_drops_unrelated_results(monkeypatch):
     ("Full Stack Engineer", "Fullstack Developer", "", True),
     ("Python Engineer", "Software Engineer", "We use Python.", True),
     ("Python Engineer", "Account Executive", "We use Python.", False),
+    ("Product Manager", "Product Marketing Manager", "", False), ("Marketing Manager", "Product Marketing Manager", "", True),
+    ("Engineer", "Business Developer", "", False),
 ])
 def test_relevance(query, title, text, fits):
     assert feeds.is_relevant(query, title, text) is fits
+
+
+@pytest.mark.parametrize("query, title, related", [
+    ("AI Engineer", "Forward Deployed Engineer - UAE", True), ("Full Stack Developer", "Software Engineer I - Backend", True), ("Backend Developer", "Frontend Engineer", False),
+    ("Accountant", "Software Engineer", False), ("AI Engineer", "Civil Engineer", False),
+])
+def test_is_related(query, title, related):
+    assert feeds.is_related(query, title) is related
 
 
 def test_first_use_from_many_threads():
@@ -190,3 +202,113 @@ def test_busy_sites_are_retried_and_unknown_countries_still_work(monkeypatch):
     monkeypatch.setattr(feeds.requests, "get", lambda *a, **k: replies.pop(0) if replies else Reply(200))
     found = list(feeds.himalayas("dev", 10, "DR Congo", 0))
     assert [j["title"] for j in found] == ["Dev A", "Dev C"] and waits == [2]
+
+
+@pytest.mark.parametrize("location, found", [
+    ("Dubai", ["United Arab Emirates"]), ("SF; NYC", ["United States"]), ("US-Chicago", ["United States"]), ("Remote in the US", ["United States"]),
+    ("Home based - EMEA", ["EMEA"]), ("Anywhere in France, Belgium", ["France", "Belgium"]), ("Remote, Global", ["Anywhere"]), ("Atlanta, Georgia", ["United States"]),
+    ("Tbilisi, Georgia", ["Georgia"]), ("Hong Kong SAR; Kuala Lumpur, Malaysia", ["Hong Kong", "Malaysia"]), ("Work with us", []), ("Hybrid", []),
+])
+def test_find_places(location, found):
+    assert places.find_places(location) == found
+
+
+def test_every_country_has_a_code():
+    assert set(places.COUNTRY_CODES) == set(places.COUNTRIES)
+
+
+@pytest.mark.parametrize("location, nothing", [("Remote", True), ("In-Office", True), ("N/A", True), ("", True), ("Atlantis", False), ("Dubai", False)])
+def test_says_nothing(location, nothing):
+    assert places.says_nothing(location) is nothing
+
+
+def _green(i, title, where, day="2026-01-02"):
+    return {"id": i, "absolute_url": f"g{i}", "title": title, "location": {"name": where}, "first_published": f"{day}T00:00:00Z"}
+
+
+BOARD_REPLIES = {
+    "greenhouse.io/v1/boards/acme/jobs": {"jobs": [
+        _green(1, "Software Engineer", "Dubai"), _green(2, "Junior Software Engineer", "Abu Dhabi", "2025-01-02"), _green(3, "Staff Software Engineer", "Dubai"),
+        _green(4, "Software Engineer", "Paris"), _green(5, "Accountant", "Dubai"), _green(6, "Software Engineer", "Sharjah"), _green(7, "Platform Engineer", "Hybrid"),
+        _green(8, "Data Engineer", "Dubai")]},
+    "acme/jobs/1": {"content": "&lt;p&gt;Use Python&lt;/p&gt;", "metadata": [{"name": "Employment Type", "value": "Full-time"}]},
+    "acme/jobs/2": {"content": ""}, "acme/jobs/7": {"content": "", "offices": [{"name": "HQ", "location": "Dubai, United Arab Emirates"}]},
+    "acme/jobs/8": {"content": "You have 9+ years of experience"},
+    "lever.co/v0/postings/lev": [{"hostedUrl": "l1", "text": "QA Engineer", "country": "AE", "workplaceType": "onsite", "createdAt": 1767312000000, "description": "<p>A</p>",
+                                  "categories": {"location": "HQ", "commitment": "Internship"}, "lists": [{"text": "Need", "content": "<li>SQL</li>"}]}],
+    "ashbyhq.com/posting-api/job-board/ash": {"jobs": [
+        {"jobUrl": "a1", "title": "AI Engineer", "location": "Remote", "isRemote": True, "secondaryLocations": [{"location": "UAE"}], "employmentType": "FullTime", "descriptionHtml": "<p>B</p>"},
+        {"jobUrl": "a2", "title": "AI Engineer", "location": "Dubai", "isListed": False}]},
+    "smartrecruiters.com/v1/companies/Smart/postings": {"content": [
+        {"id": "9", "name": "Site Engineer", "location": {"city": "Dubai", "hybrid": True}, "typeOfEmployment": {"label": "Full-time"}, "experienceLevel": {"label": "Entry Level"}}]},
+    "Smart/postings/9": {"jobAd": {"sections": {"jobDescription": {"title": "Job", "text": "<p>C</p>"}, "videos": {"urls": []}}}},
+}
+
+
+@pytest.fixture
+def boards(monkeypatch):
+    asked = []
+
+    def get(url, params):
+        asked.append((url, params))
+        for end, reply in BOARD_REPLIES.items():
+            if url.endswith(end):
+                return reply
+        raise requests.ConnectionError(url)
+    monkeypatch.setattr(company_feeds, "_get", get)
+    monkeypatch.setattr(company_feeds, "BOARDS", {"greenhouse": {"acme": "Acme", "gone": "Gone"}, "lever": {"lev": "Lev"}, "ashby": {"ash": "Ash"}, "smartrecruiters": {"Smart": "Smart"}})
+    return asked
+
+
+def _jobs(*args):
+    return [j for j in company_feeds.companies(*args) if isinstance(j, dict)]
+
+
+def test_company_feeds_read_every_system(boards):
+    found = {j["url"]: j for j in _jobs("engineer", 60, "United Arab Emirates", 0)}
+    # Left out: a staff role, one in Paris, one that isn't engineering, one asking for 9 years, an unlisted one, and a second city of the same role.
+    assert set(found) == {"g1", "g2", "g7", "l1", "a1", "https://jobs.smartrecruiters.com/Smart/9"}
+    assert (found["g1"]["location"], found["g1"]["description"], found["g1"]["job_type"]) == ("Dubai; Sharjah", "Use Python", "Full-time")
+    assert found["g7"]["location"] == "Dubai, United Arab Emirates"
+    assert (found["l1"]["location"], found["l1"]["posted_at"], found["l1"]["job_type"]) == ("HQ, United Arab Emirates (on site)", "2026-01-02T00:00:00Z", "Internship")
+    assert "SQL" in found["l1"]["description"]
+    assert (found["a1"]["location"], found["a1"]["is_remote"], found["a1"]["job_type"]) == ("Remote; UAE", True, "Full-time")
+    smart = found["https://jobs.smartrecruiters.com/Smart/9"]
+    assert (smart["location"], smart["seniority"], smart["is_remote"]) == ("Dubai, United Arab Emirates (hybrid)", "Entry Level", False)
+    assert [p["country"] for u, p in boards if u.endswith("Smart/postings")] == ["ae"]
+
+
+def test_company_feeds_put_the_best_fit_first_and_ask_once(boards):
+    assert _jobs("software engineer", 1, "United Arab Emirates", 0)[0]["url"] == "g2"
+    lists = [u for u, _ in boards if u.endswith("acme/jobs")]
+    _jobs("software engineer", 1, "United Arab Emirates", 0)
+    assert len(lists) == 1 == len([u for u, _ in boards if u.endswith("acme/jobs")])
+
+
+def test_company_feeds_without_a_country_are_remote_only(boards):
+    assert [j["url"] for j in _jobs("engineer", 60)] == ["a1"]
+    assert not [u for u, _ in boards if "smartrecruiters" in u]
+
+
+def test_company_feeds_fail_only_if_every_company_fails(boards, monkeypatch):
+    monkeypatch.setattr(company_feeds, "BOARDS", {"greenhouse": {"gone": "Gone"}})
+    with pytest.raises(RuntimeError):
+        _jobs("engineer", 60)
+
+
+def test_company_link_wins_over_job_boards():
+    job = dict(title="Dev", company="Acme", location="Dubai")
+    with db.connect() as conn:
+        assert db.save_job(conn, {**job, "url": "board", "source": "Jobicy"})
+        assert not db.save_job(conn, {**job, "url": "own", "source": db.OWN_SITE})
+        assert not db.save_job(conn, {**job, "url": "other", "source": "Himalayas"})
+        assert not db.save_job(conn, {**job, "url": "own2", "location": "Abu Dhabi, UAE", "source": db.OWN_SITE})
+        assert [tuple(r) for r in conn.execute("SELECT url, source, location FROM jobs")] == [("own", db.OWN_SITE, "Dubai; Abu Dhabi, UAE")]
+
+
+def test_company_feeds_limit_related_titles_per_company(boards, monkeypatch):
+    jobs = [{"jobUrl": f"r{i}", "title": f"{'Backend' if i else 'Full Stack'} Engineer {i}", "location": "Dubai", "descriptionHtml": ""} for i in range(9)]
+    monkeypatch.setitem(BOARD_REPLIES, "ashbyhq.com/posting-api/job-board/ash", {"jobs": jobs[::-1]})
+    monkeypatch.setattr(company_feeds, "BOARDS", {"ashby": {"ash": "Ash"}})
+    found = _jobs("Full Stack Developer", 60, "United Arab Emirates")
+    assert len(found) == 6 and found[0]["url"] == "r0"

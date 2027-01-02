@@ -58,7 +58,7 @@ const rank = (j: Job) => j.skills_matched.length / Math.max(j.required_skills.le
 export const rankSample = (skills: string[]) =>
   SAMPLE_ROWS.map((r) => toJob(r, skills)).sort((a, b) => rank(b) - rank(a) || a.id - b.id);
 
-const idle: SearchStatus = { stage: "idle", running: false, query: null, source: null, found: 0, added: 0, read: 0, to_read: 0, ollama_stopped: false, failed_sources: [] };
+const idle: SearchStatus = { stage: "idle", running: false, query: null, source: null, progress: null, found: 0, added: 0, read: 0, to_read: 0, ollama_stopped: false, failed_sources: [] };
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export const sampleSource: JobSource = {

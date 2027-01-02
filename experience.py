@@ -12,7 +12,7 @@ _TITLES = (
     ("senior", r"senior|sr|snr"),
     ("mid", r"mid|mid[- ]level|intermediate"),
 )
-_LABELS = (("entry", "entry"), ("intern", "entry"), ("mid", "mid"), ("senior", "senior"), ("manager", "lead"), ("director", "lead"), ("executive", "lead"))
+_LABELS = (("entry", "entry"), ("intern", "entry"), ("mid", "mid"), ("associate", "mid"), ("senior", "senior"), ("manager", "lead"), ("director", "lead"), ("executive", "lead"))
 _NUMBERS = {w: n for n, w in enumerate("one two three four five six seven eight nine ten".split(), 1)}
 _YEARS = re.compile(r"(?i)\b(\d{1,2}|" + "|".join(_NUMBERS) + r")\b(?:\s*\(\d{1,2}\))?\s*(\+|plus|or more|(?:-|–|—|to)\s*\d{1,2})?\s*\+?\s*(?:-|–|—)?\s*(?:\d{1,2}\s*\+?\s*)?(?:years?|yrs?)\b")
 _ASKS = re.compile(r"(?i)experience|at least|minimum|in production|background|worked|working|hands[- ]on")

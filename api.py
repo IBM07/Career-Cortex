@@ -1,6 +1,7 @@
 """The Career Cortex server: the web app and its JSON API, on this computer only."""
 import json
 import math
+import re
 import sqlite3
 
 from flask import Flask, jsonify, request, send_from_directory
@@ -134,7 +135,7 @@ def filter_options():
     with db.connect() as conn:
         def distinct(column):
             return [r[0] for r in conn.execute(f"SELECT DISTINCT {column} FROM jobs WHERE {column} IS NOT NULL ORDER BY {column}")]
-        places = {p for text in distinct("location") for p in text.split(", ")}
+        places = {p for text in distinct("location") for p in re.split(r"[,;] | \((?:hybrid|on site)\)", text) if p}
         return jsonify({"locations": sorted(places), "job_types": distinct("job_type"), "countries": COUNTRIES})
 
 

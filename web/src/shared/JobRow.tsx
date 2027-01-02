@@ -9,12 +9,16 @@ export const formatDate = (iso: string | null) => {
   return Number.isNaN(+d) ? null : day.format(d);
 };
 const known = (v: string | null) => (v && !/^(not specified|unknown)$/i.test(v) ? v : null);
+export const onCompanySite = (j: Job) => j.source === "Company sites";
 /** "Remote, Spain, Italy, France and 12 more". Remote jobs store every country they accept. */
 function place(j: Job) {
   const where = known(j.location);
-  if (!j.is_remote || !where || /remote/i.test(where)) return where ?? (j.is_remote ? "Remote" : null);
-  const all = where.split(", ");
-  return `Remote, ${all.length > 4 ? `${all.slice(0, 3).join(", ")} and ${all.length - 3} more` : where}`.replace("Anywhere", "anywhere");
+  if (!where) return j.is_remote ? "Remote" : null;
+  // Places from company sites contain commas, so those are separated by semicolons.
+  const own = onCompanySite(j);
+  const all = own || j.is_remote ? where.split(own ? "; " : ", ") : [where];
+  const list = all.length > 4 ? `${all.slice(0, 3).join(own ? "; " : ", ")} and ${all.length - 3} more` : where;
+  return j.is_remote && !/remote/i.test(where) ? `Remote, ${list}`.replace("Anywhere", "anywhere") : list;
 }
 const LEVEL = { entry: "Entry-level", mid: "Mid-level", senior: "Senior", lead: "Lead or above" };
 /** What the job asks for. Falls back to the site's label when the server didn't work it out. */

@@ -68,6 +68,8 @@ export interface SearchStatus {
   running: boolean;
   query: string | null;
   source: string | null;
+  /** How far the slowest step is, such as "12 of 120" companies. */
+  progress: string | null;
   found: number;
   added: number;
   read: number;

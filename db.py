@@ -26,9 +26,9 @@ CREATE TABLE IF NOT EXISTS jobs (
     collected_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
 );
 """
+OWN_SITE = "Company sites"
 FIELDS = ("url", "title", "description", "company", "location", "is_remote", "job_type", "seniority",
           "required_skills", "read_by", "source", "posted_at", "min_years")
-
 
 _setup = threading.Lock()
 _checked = set()
@@ -73,14 +73,26 @@ def connect():
 def save_job(conn, job):
     """Insert a job. Returns False if it is already stored.
 
-    Employers often post one job once per country. Those become one row that lists every place.
+    The same job is often on the company's own site and on a job board. Only the company's own link is kept.
+
+    Employers often post one job once per country or city. Those become one row that lists every place.
     """
-    twin = job.get("company") and job.get("is_remote") and conn.execute(
-        "SELECT id, location FROM jobs WHERE url <> ? AND source = ? AND is_remote = 1 AND lower(title) = lower(?) AND lower(company) = lower(?)",
-        (job["url"], job["source"], job["title"], job["company"])).fetchone()
+    copy = job.get("company") and conn.execute(
+        "SELECT id, source FROM jobs WHERE url <> ? AND source <> ? AND lower(title) = lower(?) AND lower(company) = lower(?) AND ? IN (source, ?)",
+        (job["url"], job["source"], job["title"], job["company"], OWN_SITE, job["source"])).fetchone()
+    if copy:
+        if job["source"] == OWN_SITE and not conn.execute("SELECT 1 FROM jobs WHERE url = ?", (job["url"],)).fetchone():
+            conn.execute("UPDATE jobs SET url = ?, source = ?, location = ?, is_remote = ? WHERE id = ?",
+                         (job["url"], OWN_SITE, job.get("location"), int(bool(job.get("is_remote"))), copy["id"]))
+        return False
+    own = job["source"] == OWN_SITE
+    twin = job.get("company") and (own or job.get("is_remote")) and conn.execute(
+        "SELECT id, location FROM jobs WHERE url <> ? AND source = ? AND is_remote = ? AND lower(title) = lower(?) AND lower(company) = lower(?)",
+        (job["url"], job["source"], int(bool(job.get("is_remote"))), job["title"], job["company"])).fetchone()
     if twin:
-        places = dict.fromkeys(filter(None, f"{twin['location'] or ''}, {job.get('location') or ''}".split(", ")))
-        conn.execute("UPDATE jobs SET location = ? WHERE id = ?", (", ".join(places) or None, twin["id"]))
+        between = "; " if own else ", "
+        places = dict.fromkeys(filter(None, between.join([twin["location"] or "", job.get("location") or ""]).split(between)))
+        conn.execute("UPDATE jobs SET location = ? WHERE id = ?", (between.join(places) or None, twin["id"]))
         return False
     row = {**dict.fromkeys(FIELDS), "description": "", "is_remote": False, "required_skills": [], **job}
     row["min_years"] = min_years(row["description"])

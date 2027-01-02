@@ -1,4 +1,4 @@
-"""Public job feeds. Both allow programs to read them, and ask to be credited with a link to the original posting."""
+"""Public feeds of two remote job sites. Both allow programs to read them, and ask to be credited with a link to the original posting."""
 import re
 import time
 from datetime import datetime, timezone
@@ -54,6 +54,8 @@ def _first(value):
 
 def _type(value):
     text = _first(value)
+    if text and text.lower() in ("intern", "internship"):
+        return "Internship"
     return text.replace("_", " ").replace("-", " ").capitalize().replace("Full time", "Full-time").replace("Part time", "Part-time").replace("Contractor", "Contract") if text else None
 
 
@@ -120,14 +122,40 @@ SAME_ROLE = {"developer": "engineer", "dev": "engineer", "engineers": "engineer"
 
 def _words(text):
     text = re.sub(r"(?i)\b(full|front|back)[\s-]?(stack|end)\b", r"\1\2", text).lower()
+    text = re.sub(r"\bbusiness develop(er|ment)\b", "businessdevelopment", text)  # Sales, not engineering.
+    text = re.sub(r"\bproduct marketing\b", "productmarketing marketing", text)  # Not product management.
     return {SAME_ROLE.get(w, w) for w in re.findall(r"[\w+#]+(?:\.\w+)*", text)}
 
 
+# The same work under other names. Companies use these for jobs that a search for the first title should find.
+RELATED = {
+    "ai engineer": ["machine learning engineer", "ml engineer", "llm engineer", "forward deployed engineer", "applied ai", "mlops engineer"],
+    "machine learning engineer": ["ml engineer", "ai engineer", "mlops engineer"],
+    "full stack engineer": ["software engineer", "web engineer", "backend engineer", "frontend engineer"],
+    "backend engineer": ["software engineer", "full stack engineer", "api engineer"],
+    "frontend engineer": ["web engineer", "full stack engineer", "ui engineer"],
+    "web engineer": ["full stack engineer", "frontend engineer"],
+    "software engineer": ["full stack engineer", "backend engineer", "frontend engineer", "web engineer"],
+    "data engineer": ["analytics engineer", "etl engineer"],
+    "data scientist": ["machine learning scientist", "applied scientist", "ai scientist"],
+    "data analyst": ["analytics analyst", "business intelligence analyst", "bi analyst"],
+    "devops engineer": ["site reliability engineer", "platform engineer", "cloud engineer", "infrastructure engineer"],
+}
+
+
+def is_related(query, title):
+    """True if the title is another common name for the role asked for."""
+    asked, has = _words(query), _words(title)
+    return any(_words(name) <= has for role, names in RELATED.items() if _words(role) <= asked for name in names)
+
+
+def title_fits(query, title):
+    """True if the title has every word asked for, apart from known skills such as Python, which the text may name instead."""
+    return _words(query) - _words(title) <= _words(" ".join(find_skills(query)))
+
+
 def is_relevant(query, title, text):
-    """True if the title has every word asked for. A known skill, such as Python, may be in the text instead."""
-    skills = _words(" ".join(find_skills(query)))
-    missing = _words(query) - _words(title)
-    return missing <= skills and missing <= _words(text)
+    return title_fits(query, title) and _words(query) - _words(title) <= _words(text)
 
 
 JOBICY_NAMES = {"United States": "usa", "United Kingdom": "uk", "United Arab Emirates": "uae"}
@@ -155,4 +183,4 @@ def jobicy(query, limit, country=None, years=None):
         }
 
 
-SOURCES = {"Himalayas": himalayas, "Jobicy": jobicy}
+FEEDS = {"Himalayas": himalayas, "Jobicy": jobicy}

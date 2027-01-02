@@ -53,7 +53,7 @@ function Hero() {
 }
 
 const STAGES = [
-  { name: "Collect", file: "feeds.py", text: "Give it a job title. It asks two public job feeds, Himalayas and Jobicy, and saves each posting to a file on your computer. Y Combinator and Wellfound are optional extras." },
+  { name: "Collect", file: "company_feeds.py", text: "Give it a job title. It reads the public job pages of over 100 companies and two remote job sites, Himalayas and Jobicy, and saves what fits to a file on your computer. Y Combinator and Wellfound are optional extras." },
   { name: "Read", file: "extractor.py", text: "A language model running in Ollama picks out the skills each posting asks for. No Ollama? Simple keyword matching does the job, less accurately." },
   { name: "Compare", file: "skills.py", text: "Your skills are checked against each job's list. The score is the share you have. Jobs that want far more experience, or aren't open to your country, are left out." },
 ];
@@ -71,7 +71,7 @@ function How() {
           </li>
         ))}
       </ol>
-      <p className="how-private">There's no account and no hosted version. Your resume is read on your machine and the file isn't saved. Only the job title, country and experience level you search for go out.</p>
+      <p className="how-private">There's no account and no hosted version. Your resume is read on your machine and the file isn't saved. The two job sites are sent the job title, country and experience level you search for. Companies are only asked for their job lists, some of them by country.</p>
     </section>
   );
 }

@@ -1,6 +1,6 @@
 # Career Cortex
 
-Hand it your resume. It collects remote job postings, scores each one against your skills, and shows which skills you're missing. It runs on your own computer, and your resume never leaves it.
+Hand it your resume. It collects job postings from company job pages and remote job sites, scores each one against your skills, and shows which skills you're missing. It runs on your own computer, and your resume never leaves it.
 
 **[See what it does and try the demo](https://career-cortex.vercel.app)**
 
@@ -32,22 +32,24 @@ The app notices it by itself. On a laptop with an 8 GB graphics card, this model
 
 | Step | File | What happens |
 |---|---|---|
-| Collect | `feeds.py`, `job_search.py` | Asks two public job feeds for a job title and stores each posting |
+| Collect | `company_feeds.py`, `feeds.py`, `job_search.py` | Reads company job pages and two remote job sites, and stores each posting that fits |
 | Read | `extractor.py`, `resume_parser.py` | Ollama, or keyword matching, finds the skills in postings and in your resume |
 | Compare | `skills.py` | Score = skills you have ÷ skills the job asks for. "React.js" and "React" count as the same skill |
 | Fit | `experience.py`, `places.py` | Hides jobs that ask for too much experience or aren't open to your country |
 | Show | `api.py`, `web/` | A local web app |
 
-Only the job title, and the country and experience level if you set them, are sent to the job sites.
+Himalayas and Jobicy are sent the job title, and the country and experience level if you set them. Companies are only asked for their job lists and postings, so they don't see what you search for. The ones on SmartRecruiters are also sent the country.
 
 ### Which jobs you see
 
 - **Experience comes first.** Your years of work are read from the dates in your resume, and you can change them. A job's level comes from its title and the years it asks for, because job sites often label "5+ years" jobs as junior. Jobs more than one level away, or asking for over 2 years more than you have, are hidden. Jobs at your level rank above ones a step away unless those match your skills far better.
-- **Country.** Choose where you can work from, and you only see jobs open to people there.
+- **Country.** Choose where you can work from, and you only see jobs open to people there, including office jobs. Without a country, company job pages only add remote jobs.
+- **Related titles count.** "AI Engineer" also finds "Machine Learning Engineer" and "Forward Deployed Engineer" on company pages. At most 5 such jobs come from one company.
 - **Related skills count.** If you know PostgreSQL, a job asking for SQL isn't a gap. The list is in `skill_implies.json`.
 
 ## Where jobs come from
 
+- **Company job pages.** `companies.json` lists over 100 companies whose job pages have a public feed (Greenhouse, Lever, Ashby or SmartRecruiters), and "Apply" opens the company's own page. Lists are kept for 6 hours, so the first search takes longer than the next. The companies on SmartRecruiters are only searched when you choose a country.
 - [Himalayas](https://himalayas.app) and [Jobicy](https://jobicy.com), through their public feeds. Every job links back to its original posting.
 - Y Combinator and Wellfound are optional. They need Chrome and `pip install -r requirements-browser.txt`:
 
@@ -59,6 +61,10 @@ python wellfound_scraper.py --limit 30   # opens a browser for you to log in
 Y Combinator shows visitors only about 30 jobs, so expect a few matches per search.
 
 You can also search from a terminal: `python job_search.py "backend engineer" --country Germany --years 3`.
+
+### Add a company
+
+Open the company's job page and look at the address. If it contains `greenhouse.io/NAME`, `lever.co/NAME`, `ashbyhq.com/NAME` or `smartrecruiters.com/NAME`, add that name to `companies.json`, then run `python company_feeds.py` to check that it works. Pull requests with more companies are welcome.
 
 ## Settings
 
@@ -90,7 +96,7 @@ npm run build      # type check and build both
 
 The public page is a static site. `vercel.json` holds its build settings.
 
-To add a job source, write a generator in `feeds.py` that yields jobs, and add it to `SOURCES`.
+To add a job source, write a generator in `feeds.py` that yields jobs, and add it to `FEEDS`.
 
 ## License
 

@@ -52,9 +52,9 @@ export function SearchProgress({ search }: { search: Search }) {
   const { status: s, error } = search;
   if (error) return <p className="progress is-bad" role="alert">{error}</p>;
   if (!s || s.stage === "idle") return null;
-  const missed = s.failed_sources.length > 0 && ` ${s.failed_sources.join(" and ")} couldn't be reached.`;
+  const missed = s.failed_sources.length > 0 && ` ${s.failed_sources.join(" and ").replace("Company sites", "company job pages").replace(/^c/, "C")} couldn't be reached.`;
   const text = {
-    collecting: `Looking on ${s.source ?? "job sites"} for "${s.query}". ${jobs(s.added)} added so far.`,
+    collecting: `${s.progress ? `Checking company job pages for "${s.query}": ${s.progress}.` : `Looking on ${s.source === "Company sites" ? "company job pages" : s.source ?? "job sites"} for "${s.query}".`} ${jobs(s.added)} added so far.`,
     reading: `Ollama is reading postings: ${s.read} of ${s.to_read}. Scores get more accurate as it goes.`,
     done: !s.query ? `Ollama has read ${jobs(s.read)}.` : s.found ? `Found ${jobs(s.found)} for "${s.query}", ${s.added ? `${s.added.toLocaleString()} of them new` : "none of them new"}.` : `Nothing found for "${s.query}". Try a shorter or more common title.`,
     cancelled: `Stopped. ${jobs(s.added)} added.`,

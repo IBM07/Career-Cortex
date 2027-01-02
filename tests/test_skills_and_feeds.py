@@ -4,6 +4,7 @@ import pytest
 
 import db
 import feeds
+import skills
 from skills import find_skills, score
 
 
@@ -66,3 +67,39 @@ def test_first_use_from_many_threads():
             return conn.execute("SELECT COUNT(*) FROM jobs").fetchone()[0]
     with ThreadPoolExecutor(12) as pool:
         assert list(pool.map(count, range(48))) == [0] * 48
+
+
+def test_broad_areas_are_not_skills():
+    assert skills.specific_skills(["Backend", "Full-stack", "APIs", "Databases", "Python", "REST API"]) == ["Python", "REST API"]
+
+
+def test_known_skills_the_posting_never_names_are_dropped():
+    text = "We use Postgres, Google Cloud and Apache Kafka."
+    assert not any(skills.is_invented(s, text) for s in ("PostgreSQL", "GCP", "Kafka", "Some New Tool"))
+    assert skills.is_invented("BigQuery", text)
+
+
+def test_vendor_names_match_the_plain_name():
+    assert skills.score(["Kafka", "DynamoDB", "LLM"], ["Apache Kafka", "AWS DynamoDB", "LLMs"])[0] == 100
+
+
+def test_model_gets_keyword_hints_and_long_postings_keep_them(monkeypatch):
+    import extractor
+    import llm
+    seen = {}
+
+    def ask(prompt, text, schema):
+        seen["text"] = text
+        return {"company": None, "location": None, "job_type": None, "seniority": None, "required_skills": ["Docker", "Backend", "BigQuery"]}
+
+    monkeypatch.setattr(llm, "ask", ask)
+    assert extractor.read_with_ollama("Needs Docker. " + "x " * llm.MAX_CHARS)["required_skills"] == ["Docker"]
+    assert len(seen["text"]) <= llm.MAX_CHARS and seen["text"].endswith("Docker")
+
+
+def test_resume_skills_the_model_skipped_are_added(monkeypatch):
+    import llm
+    import resume_parser
+    monkeypatch.setattr(llm, "status", lambda: (True, True))
+    monkeypatch.setattr(llm, "ask", lambda *a: {"skills": ["Golang", "Apache Kafka"], "job_titles": ["Backend Engineer"]})
+    assert resume_parser.read_resume_with_ollama("Go, Kafka and gRPC services")["skills"] == ["Golang", "Apache Kafka", "gRPC"]

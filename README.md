@@ -26,7 +26,7 @@ Without a model, Career Cortex finds skills by matching known names in the text.
 1. Install [Ollama](https://ollama.com) and start it.
 2. Run `ollama pull qwen2.5:14b` (about 9 GB).
 
-The app notices it by itself. For a smaller model, copy `.env.example` to `.env` and change `OLLAMA_MODEL`. To see how well and how fast a model reads on your computer, run `python check_ollama.py`.
+The app notices it by itself. For a smaller model, copy `.env.example` to `.env` and change `OLLAMA_MODEL`. We tested with `qwen3.5:4b-q4_K_M` (3.3 GB): on a laptop with an 8 GB graphics card, it read a resume in about 3 seconds and a job in 1 to 2. To see how well and how fast a model reads on your computer, run `python check_ollama.py`.
 
 ## How it works
 

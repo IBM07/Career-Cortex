@@ -5,7 +5,7 @@ import sys
 import config
 import db
 import llm
-from skills import find_skills, unique_skills
+from skills import find_skills, is_invented, specific_skills
 
 EXTRACTION_PROMPT = """
 You are an expert job data extraction agent. Extract ONLY these fields from the job posting and return a valid JSON object.
@@ -24,7 +24,10 @@ RULES:
 - location: the place named in the posting, or "Remote". For several, use "Location1 + Location2".
 - job_type: for example "Full-time", "Part-time" or "Contract".
 - seniority: "Entry-level" (0-2 years), "Mid-level" (3-5 years) or "Senior" (5+ years), from the title and requirements.
-- required_skills: technical skills, tools and technologies the job asks for. [] if there are none.
+- required_skills: every language, framework, database, cloud service, tool and named technical practice (such as "CI/CD" or "Microservices") that the person will use or should know. Go through the whole posting, including lists of preferred and nice-to-have skills, and leave none out. [] if there are none.
+- required_skills must be specific names. Never list a role or a broad area, such as "Backend", "Frontend", "Full stack", "APIs", "Databases" or "Cloud infrastructure".
+- The input may end with a line of terms spotted by a keyword search. Check each one against the posting: include it if the person would use it or should know it, even as one option of several or as a bonus. Also include skills the search didn't spot.
+- Leave out technologies mentioned only as customers, as the company's own product, as a colleague's past work, or in notices about how applications are screened.
 - Normalize skills: "Python programming" → "Python", "React.js" → "React", "Amazon Web Services" → "AWS".
 
 EXAMPLE
@@ -44,12 +47,15 @@ EXTRACTION_SCHEMA = {
 
 def read_with_ollama(text):
     """The posting's fields, or None if the model gave nothing usable."""
-    data = llm.ask(EXTRACTION_PROMPT, text, EXTRACTION_SCHEMA)
+    # Small models skim long postings. Listing what a keyword search spotted makes them consider each one.
+    spotted = find_skills(text)
+    hint = f"\n\nSPOTTED BY KEYWORD SEARCH: {', '.join(spotted)}" if spotted else ""
+    data = llm.ask(EXTRACTION_PROMPT, text[:llm.MAX_CHARS - len(hint)] + hint, EXTRACTION_SCHEMA)
     if not data or not isinstance(data.get("required_skills"), list):
         return None
     fields = {k: v.strip() for k in ("company", "location", "job_type", "seniority")
               if isinstance(v := data.get(k), str) and v.strip() and v.strip().lower() not in ("null", "unknown", "not specified")}
-    return {**fields, "required_skills": unique_skills(data["required_skills"])}
+    return {**fields, "required_skills": [s for s in specific_skills(data["required_skills"]) if not is_invented(s, text)]}
 
 
 def with_keywords(job):

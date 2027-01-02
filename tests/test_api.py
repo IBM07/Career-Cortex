@@ -56,8 +56,8 @@ LONG = "I build services with Python and Docker. " * 5
 
 def test_scores_and_order(client):
     jobs = client.get("/jobs?skills=python, SQL").get_json()["jobs"]
-    assert [(j["id"], j["match_score_int"]) for j in jobs] == [(2, 100), (1, 66), (3, 0)]
-    assert jobs[1]["skills_matched"] == ["Python", "SQL"] and jobs[1]["skills_missing"] == ["Go"]
+    assert [(j["id"], j["match_score_int"]) for j in jobs] == [(1, 66), (2, 100), (3, 0)]  # Job 2 is 1 of 1: full score, thin evidence.
+    assert jobs[0]["skills_matched"] == ["Python", "SQL"] and jobs[0]["skills_missing"] == ["Go"]
 
 
 def test_aliases_count_as_the_same_skill(client):
@@ -108,7 +108,7 @@ def test_other_host_names_are_refused(client):
 
 def test_resume_with_ollama(client, model):
     model.answer = json.dumps({"skills": ["Python", "python", 3], "job_titles": ["Backend Engineer"]})
-    assert upload(client, make_pdf(LONG)).get_json() == {"skills": ["Python"], "job_titles": ["Backend Engineer"], "method": "ollama"}
+    assert upload(client, make_pdf(LONG)).get_json() == {"skills": ["Python", "Docker"], "job_titles": ["Backend Engineer"], "method": "ollama"}
 
 
 @pytest.mark.parametrize("answer", ["not json", "[]", '{"skills": null}', '{"skills": "Python"}', '{"skills": [], "job_titles": 5}'])
@@ -157,11 +157,11 @@ def test_search_fails_only_when_every_source_does(client, monkeypatch):
 
 
 def test_ollama_improves_jobs_but_keeps_source_details(client, monkeypatch, model):
-    model.answer = json.dumps({"company": "Wrong", "seniority": "Senior", "required_skills": ["Rust"]})
+    model.answer = json.dumps({"company": "Wrong", "seniority": "Senior", "required_skills": ["Zig", "Rust"]})  # The posting names neither, but only Rust is a known skill.
     _, state = run_search(client, monkeypatch, {"Good": feed(POSTING)}, {"query": "dev"})
     assert state["read"] == state["to_read"] == 4
     job = client.get("/jobs/4").get_json()
-    assert (job["company"], job["seniority"], job["required_skills"]) == ("New", "Senior", ["Rust"])
+    assert (job["company"], job["seniority"], job["required_skills"]) == ("New", "Senior", ["Zig"])
 
 
 def test_a_useless_model_answer_changes_nothing(client, model):

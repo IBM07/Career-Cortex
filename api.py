@@ -94,8 +94,8 @@ def list_jobs():
     if sort == "company":
         jobs.sort(key=lambda j: (j["company"] or "\uffff").lower())
     elif sort == "match_desc":
-        # Equal scores: more matched skills is stronger evidence than 1 of 1.
-        jobs.sort(key=lambda j: (j["match_score_int"], len(j["skills_matched"])), reverse=True)
+        # A posting with one or two known skills says little, so it ranks as if it listed three: 1 of 1 sits at a third, not at 100%.
+        jobs.sort(key=lambda j: (len(j["skills_matched"]) / max(len(j["required_skills"]), 3), len(j["skills_matched"])), reverse=True)
 
     size = max(1, min(args.get("per_page", DEFAULT_PAGE_SIZE, type=int), MAX_PAGE_SIZE))
     page = max(1, args.get("page", 1, type=int))

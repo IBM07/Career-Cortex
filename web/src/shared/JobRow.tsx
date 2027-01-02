@@ -54,7 +54,7 @@ function Skills({ job }: { job: Job }) {
           {job.skills_missing.length > gaps.length && ` and ${job.skills_missing.length - gaps.length} more`}
         </span>
       )}
-      {isThin(job) && <span className="muted">Few skills found in this posting, so treat the score as a rough guide.</span>}
+      {isThin(job) && <span className="muted">Few skills found in this posting, so the score is a rough guide and it ranks lower.</span>}
     </p>
   );
 }

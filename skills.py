@@ -26,6 +26,14 @@ CASE_SENSITIVE = {"swift", "rust", "ruby", "scala", "react", "express", "flask",
 # Too ambiguous to look for in running text, although people may still type them.
 NOT_IN_TEXT = {"js", "ts", "next", "express", "rest", "node"}
 
+TOO_BROAD = {
+    "ai", "api", "apis", "backend", "backend development", "backend engineering", "back end", "cloud", "cloud computing",
+    "cloud infrastructure", "cloud platforms", "cloud services", "data systems", "database", "databases", "development",
+    "devops engineering", "engineering", "front end", "frontend", "frontend development", "frontend engineering", "full stack",
+    "full stack development", "fullstack", "infrastructure", "nosql databases", "programming", "relational databases",
+    "software", "software development", "software engineering", "web development",
+}
+
 
 def canonical(skill):
     key = " ".join(skill.lower().split())
@@ -39,6 +47,11 @@ def unique_skills(values):
         if isinstance(value, str) and value.strip():
             found.setdefault(canonical(value), " ".join(value.split()))
     return list(found.values())
+
+
+def specific_skills(values):
+    """unique_skills without roles and broad areas, which a model sometimes lists and nobody can learn as a gap."""
+    return [s for s in unique_skills(values) if s.lower().replace("-", " ") not in TOO_BROAD]
 
 
 def score(job_skills, user_skills):
@@ -68,6 +81,20 @@ def _patterns():
 
 
 PATTERNS = list(_patterns())
+
+
+KNOWN = {canonical(name) for name, _ in PATTERNS}
+
+
+def _letters(text):
+    return re.sub(r"[^a-z0-9+#]", "", text.lower())
+
+
+def is_invented(skill, text):
+    """True if a model listed a known skill that the text never names. Unknown skills can't be checked, so they pass."""
+    key = canonical(skill)
+    spellings = [skill, key, *(a for a, target in ALIASES.items() if target == key)]
+    return key in KNOWN and not any(_letters(s) in _letters(text) for s in spellings)
 
 
 def find_skills(text):

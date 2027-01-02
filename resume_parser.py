@@ -5,7 +5,7 @@ from pypdf import PdfReader
 from pypdf.errors import PyPdfError
 
 import llm
-from skills import unique_skills
+from skills import find_skills, specific_skills, unique_skills
 
 log = logging.getLogger(__name__)
 
@@ -49,7 +49,11 @@ def read_resume_with_ollama(text):
     data = llm.ask(RESUME_PROMPT, text, RESUME_SCHEMA) if all(llm.status()) else None
     if not data:
         return None
-    skills = unique_skills(data.get("skills"))
+    skills = specific_skills(data.get("skills"))
+    if not skills:
+        return None
+    # Models skip a few skills in a long resume. Any known skill named in a resume is the person's, so add those back.
+    skills = unique_skills(skills + find_skills(text))
     titles = data.get("job_titles")
     titles = [t.strip() for t in titles if isinstance(t, str) and t.strip()] if isinstance(titles, list) else []
-    return {"skills": skills, "job_titles": titles[:3]} if skills else None
+    return {"skills": skills, "job_titles": titles[:3]}

@@ -238,10 +238,25 @@ def test_experience_outranks_skills(client):
 def test_an_older_database_is_upgraded(tmp_path, monkeypatch):
     path = tmp_path / "old.db"
     old = db.sqlite3.connect(path)
-    old.executescript(db.SCHEMA.replace("    min_years INTEGER,\n", ""))
-    old.execute("INSERT INTO jobs (url, title, description, source) VALUES ('u', 'T', '5+ years of experience', 'S')")
+    old.executescript(db.SCHEMA.replace("    min_years INTEGER,\n    nationals TEXT,\n    expires_at TEXT,\n", ""))
+    old.execute("INSERT INTO jobs (url, title, description, source) VALUES ('u', 'T (UAE National)', '5+ years of experience', 'S')")
     old.commit()
     old.close()
     monkeypatch.setattr(config, "DB_PATH", path)
     with db.connect() as conn:
-        assert conn.execute("SELECT min_years FROM jobs").fetchone()[0] == 5
+        assert tuple(conn.execute("SELECT min_years, nationals, expires_at FROM jobs").fetchone()) == (5, "UAE", None)
+
+
+def test_expired_jobs_go_and_nationals_only_jobs_are_marked(client, monkeypatch):
+    job = dict(company="C", location="Anywhere", source="S")
+    with db.connect() as conn:
+        db.save_job(conn, {**job, "url": "old", "title": "Old", "expires_at": "2020-01-01T00:00:00Z"})
+        db.save_job(conn, {**job, "url": "open", "title": "Open (Saudi National)", "expires_at": "2999-01-01T00:00:00Z"})
+        db.save_job(conn, {**job, "url": "none", "title": "Undated"})
+    assert {j["title"]: j["nationals"] for j in client.get("/jobs").get_json()["jobs"] if j["company"] == "C"} == {"Open (Saudi National)": "Saudi", "Undated": None}
+    monkeypatch.setattr(job_search, "SOURCES", {"S": lambda *_: iter([2])})
+    search = job_search.JobSearch()
+    search._collect("x")
+    assert search.status()["closed"] == 3
+    with db.connect() as conn:
+        assert conn.execute("SELECT count(*) FROM jobs WHERE url IN ('open', 'old', 'none')").fetchone()[0] == 2

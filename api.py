@@ -56,7 +56,7 @@ def present(job, skills):
     return {
         "id": job["id"], "title": job["title"], "company": job["company"], "location": job["location"],
         "is_remote": bool(job["is_remote"]), "job_type": job["job_type"], "seniority": job["seniority"],
-        "level": job_level(job["title"], job["seniority"], job["min_years"]), "min_years": job["min_years"],
+        "level": job_level(job["title"], job["seniority"], job["min_years"]), "min_years": job["min_years"], "nationals": job["nationals"],
         "match_score_int": value, "required_skills": required, "skills_matched": matched, "skills_missing": missing,
         "apply_url": job["url"], "source": job["source"], "posted_date": job["posted_at"], "collected_date": job["collected_at"],
     }
@@ -70,7 +70,7 @@ def like(value):
 @app.get("/jobs")
 def list_jobs():
     args = request.args
-    where, params = ["1 = 1"], []
+    where, params = ["(expires_at IS NULL OR expires_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))"], []
     if text := args.get("search"):
         where.append(r"(title LIKE ? ESCAPE '\' OR company LIKE ? ESCAPE '\')")
         params += [like(text)] * 2
@@ -85,7 +85,7 @@ def list_jobs():
     with db.connect() as conn:
         # Everything but the long description: scoring needs every row, and a page shows only a few.
         rows = conn.execute(
-            f"""SELECT id, title, company, location, is_remote, job_type, seniority, required_skills, url, source, posted_at, collected_at, min_years
+            f"""SELECT id, title, company, location, is_remote, job_type, seniority, required_skills, url, source, posted_at, collected_at, min_years, nationals
                 FROM jobs WHERE {' AND '.join(where)}""", params).fetchall()
 
     if (country := args.get("country")) in COUNTRIES:
@@ -126,7 +126,7 @@ def get_job(job_id):
     with db.connect() as conn:
         job = conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
     if not job:
-        return error_response("not_found", "That job is no longer in the database.", 404)
+        return error_response("not_found", "That job has closed or was removed.", 404)
     return jsonify({**present(job, user_skills()), "description": job["description"]})
 
 

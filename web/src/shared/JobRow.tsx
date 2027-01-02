@@ -27,6 +27,8 @@ const asks = (j: Job) => {
   return j.min_years ? `${level ?? "Experience"}, ${j.min_years}+ ${j.min_years === 1 ? "year" : "years"}` : level;
 };
 export const jobFacts = (j: Job) => [place(j), asks(j), known(j.job_type)].filter((v): v is string => !!v);
+/** Jobs only some people can get, whatever their skills. */
+export const OnlyFor = ({ job }: { job: Job }) => (job.nationals ? <span className="only-for">{job.nationals} nationals only</span> : null);
 export const companyOf = (j: Job) => known(j.company) ?? "Company not listed";
 
 /** With one or two known skills, even 100% says little. */
@@ -80,6 +82,7 @@ export function JobRow({ job, onOpen }: { job: Job; onOpen?: () => void }) {
         </h3>
         <p className="row-meta">
           <strong>{companyOf(job)}</strong>
+          <OnlyFor job={job} />
           {jobFacts(job).map((f) => <span key={f}>{f}</span>)}
         </p>
         <Skills job={job} />

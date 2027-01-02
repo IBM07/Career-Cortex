@@ -115,6 +115,7 @@ p { text-wrap: pretty; }
 .row-title button::after { content: ""; position: absolute; inset: 0; }
 .row-title button:focus-visible::after { outline: 2px solid var(--red); outline-offset: -2px; }
 .row-meta { display: flex; flex-wrap: wrap; gap: 0 1.1rem; margin-top: 0.35rem; color: var(--ink-2); font-size: 0.9375rem; }
+.row-meta .only-for { color: var(--ink); font-weight: 600; text-decoration: underline; text-decoration-color: var(--red-press); text-underline-offset: 0.2em; }
 .row-meta strong { color: var(--ink); font-weight: 600; }
 .row-skills { display: grid; gap: 0.15rem; margin-top: 0.8rem; font-size: 0.9375rem; color: var(--ink-2); overflow-wrap: anywhere; }
 .row-skills b { display: inline-block; min-width: 4.25rem; font-weight: 600; color: var(--ink); }

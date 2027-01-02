@@ -31,7 +31,7 @@ class JobSearch:
         self._lock = threading.Lock()
         self._cancel = threading.Event()
         self._thread = None
-        self._state = {"stage": "idle", "query": None, "source": None, "progress": None, "found": 0, "added": 0, "read": 0, "to_read": 0, "ollama_stopped": False, "failed_sources": []}
+        self._state = {"stage": "idle", "query": None, "source": None, "progress": None, "closed": 0, "found": 0, "added": 0, "read": 0, "to_read": 0, "ollama_stopped": False, "failed_sources": []}
 
     def status(self):
         with self._lock:
@@ -47,7 +47,7 @@ class JobSearch:
             if self._state["stage"] in ("collecting", "reading"):
                 raise Busy
             self._cancel.clear()
-            self._state = {"stage": "collecting" if query else "reading", "query": query, "source": None, "progress": None,
+            self._state = {"stage": "collecting" if query else "reading", "query": query, "source": None, "progress": None, "closed": 0,
                            "found": 0, "added": 0, "read": 0, "to_read": 0, "ollama_stopped": False, "failed_sources": []}
             self._thread = threading.Thread(target=self._run, args=(query, country, years), daemon=True)
         self._thread.start()
@@ -72,6 +72,9 @@ class JobSearch:
 
     def _collect(self, query, country=None, years=None):
         found = added = 0
+        with db.connect() as conn:
+            closed = db.remove_expired(conn)
+        self._set(closed=closed)
         for name, fetch in SOURCES.items():
             if self._cancel.is_set():
                 return
@@ -82,6 +85,10 @@ class JobSearch:
                         return
                     if isinstance(job, str):
                         self._set(progress=job)
+                        continue
+                    if isinstance(job, int):
+                        closed += job
+                        self._set(closed=closed)
                         continue
                     found += 1
                     with db.connect() as conn:
@@ -134,6 +141,8 @@ def main():
         if not s["running"]:
             break
         time.sleep(0.5)
+    if s["closed"]:
+        print(f"Removed {s['closed']} that closed.")
     for name in s["failed_sources"]:
         print(f"{name} could not be reached.")
     if s["ollama_stopped"]:

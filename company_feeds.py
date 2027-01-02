@@ -15,6 +15,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 import requests
 
 import config
+import db
 from experience import fit, job_level
 from feeds import _first, _get, _time, _type, html_to_text, is_related, is_relevant, suits, title_fits
 from places import COUNTRY_CODES, find_places, open_to, says_nothing
@@ -25,6 +26,7 @@ BOARDS = json.loads((config.ROOT / "companies.json").read_text(encoding="utf-8")
 CACHE_HOURS = 6
 WORKERS = 8
 MAX_DETAILS = 150
+MAX_PAGES = 5
 MAX_RELATED = 5  # Jobs from one company whose title is related to the search, not the same.
 _NAMES = {code: name for name, code in COUNTRY_CODES.items()}
 _REMOTE = re.compile(r"(?i)\bremote\b|home[- ]based|\bdistributed\b|work from home|anywhere|worldwide")
@@ -78,7 +80,7 @@ def _ashby(slug, company, _country):
 def _smartrecruiters(slug, company, country):
     # These employers list thousands of jobs, so this asks for one country at a time.
     url = f"https://api.smartrecruiters.com/v1/companies/{slug}/postings"
-    for page in range(5):
+    for page in range(MAX_PAGES):
         jobs = _get(url, {"country": COUNTRY_CODES[country].lower(), "limit": 100, "offset": page * 100})["content"]
         for j in jobs:
             where = j.get("location") or {}
@@ -138,7 +140,9 @@ def _reachable(job, country):
 
 
 def companies(query, limit, country=None, years=None):
-    """Matching jobs, best fit for the person's experience first. Between jobs it yields progress as text, such as "12 of 120"."""
+    """Matching jobs, best fit for the person's experience first. Between jobs it yields progress as text, such as "12 of 120".
+
+    Stored jobs that their company no longer lists are removed on the way, and it yields how many as a number."""
     boards = [(system, slug, name) for system, names in BOARDS.items() for slug, name in names.items()
               if system != "smartrecruiters" or country in COUNTRY_CODES]
     found, failed = [], 0
@@ -146,12 +150,19 @@ def companies(query, limit, country=None, years=None):
     try:
         waiting = {pool.submit(_board, *b, country): b for b in boards}
         for done, future in enumerate(as_completed(waiting), 1):
+            system, _slug, name = waiting[future]
             try:
-                found += [j for j in future.result() if (title_fits(query, j["title"]) or is_related(query, j["title"]))
+                jobs = future.result()
+                if system != "smartrecruiters" or len(jobs) < MAX_PAGES * 100:  # A longer list was cut short, so a missing job may still be open.
+                    with db.connect() as conn:
+                        closed = db.remove_closed(conn, name, jobs, country if system == "smartrecruiters" else None)
+                    if closed:
+                        yield closed
+                found += [j for j in jobs if (title_fits(query, j["title"]) or is_related(query, j["title"]))
                           and (_reachable(j, country) or j["detail"] and says_nothing(j["location"])) and suits(j["title"], j["seniority"], "", years)]
             except (requests.RequestException, KeyError, TypeError, ValueError) as err:
                 failed += 1
-                log.warning("Skipped %s (%s): %s", waiting[future][2], waiting[future][0], err)
+                log.warning("Skipped %s (%s): %s", name, system, err)
             yield f"{done} of {len(boards)}"
         if boards and failed == len(boards):
             raise RuntimeError("No company site could be reached")

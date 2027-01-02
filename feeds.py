@@ -110,7 +110,7 @@ def _himalayas(query, limit, country, years, label):
                 "location": ", ".join(dict.fromkeys(map(place, j.get("locationRestrictions") or []))) or "Anywhere", "is_remote": True,
                 "job_type": _type(j.get("employmentType")), "seniority": _first(j.get("seniority")),
                 "description": html_to_text(j.get("description")),
-                "posted_at": _time(j.get("pubDate")),
+                "posted_at": _time(j.get("pubDate")), "expires_at": _time(j.get("expiryDate")),
             }
         kept += len(jobs)
         if kept >= limit:
@@ -179,7 +179,7 @@ def jobicy(query, limit, country=None, years=None):
         yield {
             "url": j["url"], "title": html_to_text(j["jobTitle"]), "company": html_to_text(j.get("companyName")) or None,
             "location": location, "is_remote": True, "job_type": _type(j.get("jobType")), "seniority": label,
-            "description": text, "posted_at": _time(j.get("pubDate")),
+            "description": text, "posted_at": _time(j.get("pubDate")), "expires_at": _time(j.get("expiryDate")),
         }
 
 

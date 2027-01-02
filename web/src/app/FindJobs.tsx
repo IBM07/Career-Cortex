@@ -63,7 +63,7 @@ export function SearchProgress({ search }: { search: Search }) {
   return (
     <div className="progress">
       {s.running && <div className="reading-line" aria-hidden="true" />}
-      <p role="status">{text}{s.stage !== "failed" && missed}{s.ollama_stopped && " Ollama stopped giving usable answers, so the other jobs keep their keyword scores."}</p>
+      <p role="status">{text}{s.stage !== "failed" && missed}{!s.running && s.closed > 0 && ` Removed ${jobs(s.closed)} that closed.`}{s.ollama_stopped && " Ollama stopped giving usable answers, so the other jobs keep their keyword scores."}</p>
       {s.running && <button type="button" className="link" onClick={() => void search.cancel()}>Stop</button>}
     </div>
   );

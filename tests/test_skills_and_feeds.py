@@ -8,6 +8,7 @@ import company_feeds
 import db
 import experience
 import feeds
+import nationality
 import places
 import skills
 from skills import find_skills, score
@@ -312,3 +313,31 @@ def test_company_feeds_limit_related_titles_per_company(boards, monkeypatch):
     monkeypatch.setattr(company_feeds, "BOARDS", {"ashby": {"ash": "Ash"}})
     found = _jobs("Full Stack Developer", 60, "United Arab Emirates")
     assert len(found) == 6 and found[0]["url"] == "r0"
+
+
+@pytest.mark.parametrize("title, text, who", [
+    ("Receptionist (UAE National)", "", "UAE"), ("Engineer - Civil إماراتيين (خلاصة القيد)", "", "UAE"), ("Front Desk - Saudis Only", "", "Saudi"),
+    ("Clerk", "This role is open to Saudi nationals only.", "Saudi"), ("Clerk", "Skills\n- UAE National with a valid Family Book", "UAE"),
+    ("Engineer", "U.S. Citizenship: Required due to federal law", "US"), ("Engineer", "Must be a U.S. citizen.", "US"),
+    ("Chef", "Preference will be given to Saudi nationals", None), ("Engineer", "Must be a US citizen or green card holder", None),
+    ("US National Sales Manager", "Work with U.S. national security agencies", None), ("Engineer", "This role is not limited to UAE nationals", None),
+])
+def test_nationals_only(title, text, who):
+    assert nationality.nationals_only(title, text) == who
+
+
+def test_closed_company_jobs_are_removed(boards):
+    def save(url, title, where, company="Acme", source=db.OWN_SITE):
+        with db.connect() as conn:
+            assert db.save_job(conn, dict(url=url, title=title, company=company, location=where, source=source))
+    save("g1", "Software Engineer", "Dubai")
+    save("gone", "Old Role", "Dubai")
+    save("moved", "Accountant", "Sharjah")
+    save("s1", "Closed Here", "Dubai, United Arab Emirates", "Smart")
+    save("s2", "Not Checked", "Berlin, Germany", "Smart")
+    save("down", "Engineer", "Dubai", "Gone")
+    save("board", "Another", "Dubai", source="Jobicy")
+    assert sum(j for j in company_feeds.companies("nurse", 60, "United Arab Emirates") if isinstance(j, int)) == 2
+    with db.connect() as conn:
+        # "moved" now points at the opening that is still listed. A company that can't be reached loses nothing.
+        assert {r[0] for r in conn.execute("SELECT url FROM jobs")} == {"g1", "g5", "s2", "down", "board"}

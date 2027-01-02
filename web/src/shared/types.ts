@@ -8,6 +8,8 @@ export interface Job {
   seniority: string | null;
   level?: "entry" | "mid" | "senior" | "lead" | null;
   min_years?: number | null;
+  /** "UAE" when only UAE nationals can get the job, and so on. */
+  nationals?: string | null;
   match_score_int: number;
   required_skills: string[];
   skills_matched: string[];
@@ -70,6 +72,8 @@ export interface SearchStatus {
   source: string | null;
   /** How far the slowest step is, such as "12 of 120" companies. */
   progress: string | null;
+  /** Stored jobs removed because they closed. */
+  closed: number;
   found: number;
   added: number;
   read: number;

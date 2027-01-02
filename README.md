@@ -35,10 +35,13 @@ The app notices it by itself. On a laptop with an 8 GB graphics card, this model
 | Collect | `company_feeds.py`, `feeds.py`, `job_search.py` | Reads company job pages and two remote job sites, and stores each posting that fits |
 | Read | `extractor.py`, `resume_parser.py` | Ollama, or keyword matching, finds the skills in postings and in your resume |
 | Compare | `skills.py` | Score = skills you have ÷ skills the job asks for. "React.js" and "React" count as the same skill |
+| Update | `resume_layout.py`, `resume_update.py`, `resume_pdf.py` | Rebuilds your resume, adds the skills you confirm and prints it as a PDF. Suggested lines with a word, number or skill you didn't give are rejected |
 | Fit | `experience.py`, `places.py`, `nationality.py` | Hides jobs that ask for too much experience or aren't open to your country |
 | Show | `api.py`, `web/` | A local web app |
 
 Himalayas and Jobicy are sent the job title, and the country and experience level if you set them. Companies are only asked for their job lists and postings, so they don't see what you search for. The ones on SmartRecruiters are also sent the country.
+
+Your resume's text is kept in the database on your computer until you choose **Delete my resume**. The PDF you add isn't kept. Scanned resumes can't be read, and the new PDF can only show Latin and Cyrillic letters.
 
 ### Which jobs you see
 
@@ -46,7 +49,8 @@ Himalayas and Jobicy are sent the job title, and the country and experience leve
 - **Country.** Choose where you can work from, and you only see jobs open to people there, including office jobs. Without a country, company job pages only add remote jobs.
 - **Nationals-only jobs are marked.** Roles such as "UAE nationals only" say so next to the company name. It's read from the posting, so an unusual wording can be missed.
 - **Your own list.** Save a job, or mark it as applied, and it appears under **Saved**. Those jobs stay after they close, marked as closed.
-- **Closed jobs go.** Each search removes stored jobs, except your own list, that a company no longer lists, and jobs whose closing date on Himalayas or Jobicy has passed.
+- **Missing a skill you have?** Open the job, choose **I have some of these** and tick them. Say where you used one, and Ollama suggests a line for your resume. Each change waits for your approval. You get a copy of your resume for that job as a PDF, in the app's own clean layout.
+- **Closed jobs go. Each search removes stored jobs, except your own list, that a company no longer lists, and jobs whose closing date on Himalayas or Jobicy has passed.
 - **Related titles count.** "AI Engineer" also finds "Machine Learning Engineer" and "Forward Deployed Engineer" on company pages. At most 5 such jobs come from one company.
 - **Related skills count.** If you know PostgreSQL, a job asking for SQL isn't a gap. The list is in `skill_implies.json`.
 
@@ -78,7 +82,7 @@ All optional, in `.env`:
 | `OLLAMA_MODEL` | `qwen3.5:4b-q4_K_M` | Model that reads resumes and postings |
 | `JOBS_PER_SOURCE` | `60` | Most jobs one search collects from each source |
 | `PORT` | `5000` | Port the app runs on |
-| `CAREER_CORTEX_DB` | `data/career_cortex.db` | Where jobs are stored |
+| `CAREER_CORTEX_DB` | `data/career_cortex.db` | Where jobs and your resume are stored |
 
 ## Work on it
 

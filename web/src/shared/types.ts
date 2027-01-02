@@ -74,6 +74,42 @@ export interface ParsedResume {
   months: number | null;
 }
 
+/** One line or paragraph of the resume. Bold is **like this** and a link is [words](address). */
+export interface Block {
+  id: number;
+  kind: "name" | "headline" | "contact" | "heading" | "entry" | "bullet" | "skills" | "text";
+  text: string;
+  /** What stands on the right, such as dates. */
+  right?: string;
+  /** The name of a row of skills. */
+  label?: string;
+}
+
+export interface Resume {
+  blocks: Block[];
+  file_name: string;
+  /** Lines of the PDF that didn't fit anywhere. */
+  left_out: string[];
+  printed_pages: number;
+  /** Letters the PDF can't show. */
+  missing_letters: string[];
+  /** Edited since it was uploaded. Only the main resume says so. */
+  changed?: boolean;
+}
+
+export interface LineChange {
+  action: "change" | "add";
+  /** The line to change, or the job or project to add one to. */
+  id: number;
+  text: string;
+}
+
+export interface Suggestions {
+  items: { skill: string; row: number | null; line: (LineChange & { old: string; by: "ollama" | "you" }) | null }[];
+  rows: { id: number; label: string }[];
+  entries: { id: number; text: string }[];
+}
+
 export interface SearchStatus {
   stage: "idle" | "collecting" | "reading" | "done" | "failed" | "cancelled";
   running: boolean;
@@ -103,7 +139,14 @@ export interface JobSource {
   /** Collects jobs for a title. With null, Ollama re-reads the jobs already stored. */
   startSearch(query: string | null, country: string, years: string): Promise<SearchStatus>;
   cancelSearch(): Promise<SearchStatus>;
-  parseResume(file: File, signal?: AbortSignal): Promise<ParsedResume>;
+  /** Reads a PDF and keeps it as the main resume. With `keep`, the stored resume stays as it is. */
+  parseResume(file: File, keep: boolean, signal?: AbortSignal): Promise<ParsedResume>;
+  /** The main resume, or with a job id the copy made for that job. */
+  resume(jobId: number | null, signal?: AbortSignal): Promise<Resume | null>;
+  saveResume(jobId: number | null, blocks: Block[]): Promise<Resume>;
+  deleteResume(): Promise<unknown>;
+  suggest(jobId: number, skills: { skill: string; note: string }[], signal?: AbortSignal): Promise<Suggestions>;
+  acceptChanges(jobId: number, skills: { skill: string; row: number | null }[], lines: LineChange[]): Promise<Resume>;
 }
 
 export class SourceError extends Error {

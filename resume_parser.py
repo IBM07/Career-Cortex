@@ -1,13 +1,6 @@
-"""Reads a resume: PDF to text, then text to skills and likely job titles. Nothing is stored."""
-import logging
-
-from pypdf import PdfReader
-from pypdf.errors import PyPdfError
-
+"""Reads a resume's text: which skills it shows and which job titles fit."""
 import llm
 from skills import find_skills, specific_skills, unique_skills
-
-log = logging.getLogger(__name__)
 
 RESUME_PROMPT = """
 You are an expert resume analyzer. Extract ALL technical skills from the resume text provided, and suggest job titles to search for.
@@ -33,15 +26,6 @@ RESUME_SCHEMA = {
     "properties": {"skills": {"type": "array", "items": {"type": "string"}}, "job_titles": {"type": "array", "items": {"type": "string"}}},
     "required": ["skills", "job_titles"],
 }
-
-
-def extract_text_from_pdf(pdf_file):
-    """The PDF's text, or an empty string if it can't be read."""
-    try:
-        return "\n".join(page.extract_text() or "" for page in PdfReader(pdf_file).pages).strip()
-    except (PyPdfError, ValueError, KeyError, TypeError, AttributeError, OSError) as err:
-        log.warning("Could not read PDF: %s", err)
-        return ""
 
 
 def read_resume_with_ollama(text):

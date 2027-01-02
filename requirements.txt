@@ -4,4 +4,5 @@ requests
 beautifulsoup4
 ollama
 httpx
-pypdf
+pypdfium2
+reportlab

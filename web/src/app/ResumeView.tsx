@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState, type DragEvent } from "react";
 import { mergeSkills, SkillEditor } from "../shared/skills";
-import { SourceError, type Health, type JobSource, type ParsedResume } from "../shared/types";
+import { SourceError, type Health, type JobSource, type ParsedResume, type Resume } from "../shared/types";
 import { FindJobs, SearchProgress } from "./FindJobs";
 import { Command } from "./Notice";
-import type { Find } from "./state";
+import { CantPrint, DownloadPdf, Pages, ResumeEditor } from "./ResumeEditor";
+import { useLoad, type Find } from "./state";
 
 type Upload =
   | { step: "idle" }
+  | { step: "asking"; file: File }
   | { step: "reading"; name: string; started: number }
   | { step: "done"; name: string; result: ParsedResume }
   | { step: "failed"; name: string; message: string };
@@ -24,6 +26,51 @@ function Elapsed({ since }: { since: number }) {
 
 const workTime = (m: number) => (m < 12 ? `${m} ${m === 1 ? "month" : "months"}` : `${Math.floor(m / 12)} ${m < 24 ? "year" : "years"}`);
 
+/** The stored resume: what it looks like as a PDF, and what to do with it. */
+function Stored({ source, resume, rev, onChange }: { source: JobSource; resume: Resume; rev: number; onChange: () => void }) {
+  const [editing, setEditing] = useState(false);
+  const [asking, setAsking] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const remove = async () => {
+    try {
+      await source.deleteResume();
+      onChange();
+    } catch (e) {
+      setError(`It wasn't deleted. ${e instanceof Error ? e.message : ""}`);
+    }
+  };
+  return (
+    <section className="stored" aria-labelledby="stored-h">
+      <h2 id="stored-h">Your resume</h2>
+      {!resume.changed && <p className="stored-check"><strong>Check that everything came across.</strong> The app rebuilt {resume.file_name} in its own layout, so compare the two before you send this one.</p>}
+      {!resume.changed && resume.left_out.length > 0 && (
+        <div className="stored-left">
+          <p>These lines didn't fit anywhere. Add them yourself if they matter:</p>
+          <ul>{resume.left_out.map((t, i) => <li key={i}>{t}</li>)}</ul>
+        </div>
+      )}
+      <CantPrint letters={resume.missing_letters} />
+      <div className="sheet-actions">
+        <button type="button" className="btn btn-quiet" onClick={() => setEditing(true)}>Edit</button>
+        <DownloadPdf jobId={null} />
+        {!asking && <button type="button" className="btn btn-quiet" onClick={() => setAsking(true)}>Delete my resume</button>}
+      </div>
+      {asking && (
+        <div className="stored-ask" role="alert">
+          <p>Delete your resume and every copy made for a job? This can't be undone.</p>
+          <div className="sheet-actions">
+            <button type="button" className="btn btn-red" onClick={remove}>Delete</button>
+            <button type="button" className="btn btn-quiet" autoFocus onClick={() => setAsking(false)}>Keep it</button>
+          </div>
+        </div>
+      )}
+      {error && <p className="progress is-bad" role="alert">{error}</p>}
+      <Pages jobId={null} resume={resume} rev={rev} />
+      {editing && <ResumeEditor source={source} jobId={null} resume={resume} onSaved={onChange} onClose={() => setEditing(false)} />}
+    </section>
+  );
+}
+
 interface Props {
   source: JobSource;
   health: Health | null;
@@ -37,6 +84,8 @@ interface Props {
 
 export function ResumeView({ source, health, recheck, find, onRead, skills, setSkills, onCompare }: Props) {
   const [up, setUp] = useState<Upload>({ step: "idle" });
+  const [rev, setRev] = useState(() => Date.now());
+  const stored = useLoad<Resume | null>(`resume|${rev}`, (signal) => source.resume(null, signal));
   const [over, setOver] = useState(false);
   const file = useRef<HTMLInputElement>(null);
   const run = useRef<AbortController | null>(null);
@@ -44,15 +93,16 @@ export function ResumeView({ source, health, recheck, find, onRead, skills, setS
   latest.current = skills;
   useEffect(() => () => run.current?.abort(), []);
 
-  const read = async (f: File | undefined) => {
+  const read = async (f: File | undefined, choice?: "replace" | "keep") => {
     if (!f) return;
     run.current?.abort();
     if (!/\.pdf$/i.test(f.name)) return setUp({ step: "failed", name: f.name, message: "That isn't a PDF. Export your resume as a PDF and try again." });
     if (f.size > MAX_MB * 1024 * 1024) return setUp({ step: "failed", name: f.name, message: `That file is over ${MAX_MB} MB. Try a smaller export.` });
+    if (stored.data?.changed && !choice) return setUp({ step: "asking", file: f });
     const ctl = (run.current = new AbortController());
     setUp({ step: "reading", name: f.name, started: Date.now() });
     try {
-      const result = await source.parseResume(f, ctl.signal);
+      const result = await source.parseResume(f, choice === "keep", ctl.signal);
       if (ctl.signal.aborted) return;
       setSkills(mergeSkills(latest.current, result.skills));
       onRead(result);
@@ -61,6 +111,7 @@ export function ResumeView({ source, health, recheck, find, onRead, skills, setS
       if (ctl.signal.aborted) return;
       setUp({ step: "failed", name: f.name, message: e instanceof SourceError ? e.message : "The resume couldn't be read." });
     }
+    setRev(Date.now());
     recheck();
   };
   const drop = (e: DragEvent) => {
@@ -85,7 +136,13 @@ export function ResumeView({ source, health, recheck, find, onRead, skills, setS
             onChange={(e) => { void read(e.target.files?.[0]); e.target.value = ""; }}
           />
           <div className="drop-status" role="status">
-            {up.step === "idle" && <p className="drop-lead">Drop a PDF here. It's read on this computer and never uploaded anywhere.</p>}
+            {up.step === "idle" && <p className="drop-lead">Drop a PDF here. It stays on this computer and is never uploaded anywhere.</p>}
+            {up.step === "asking" && (
+              <>
+                <p className="drop-lead">Replace your resume with {up.file.name}?</p>
+                <p className="muted">Your resume has changes. Replacing it removes them, and the copies made for jobs.</p>
+              </>
+            )}
             {up.step === "reading" && (
               <>
                 <p className="drop-lead">Reading {up.name} <Elapsed since={up.started} /></p>
@@ -104,11 +161,17 @@ export function ResumeView({ source, health, recheck, find, onRead, skills, setS
           {up.step === "reading" ? (
             <>
               <div className="reading-line" aria-hidden="true" />
-              <button type="button" className="btn btn-quiet" onClick={() => { run.current?.abort(); setUp({ step: "idle" }); }}>Cancel</button>
+              <button type="button" className="btn btn-quiet" onClick={() => { run.current?.abort(); setUp({ step: "idle" }); setRev(Date.now()); }}>Cancel</button>
             </>
+          ) : up.step === "asking" ? (
+            <div className="sheet-actions">
+              <button type="button" className="btn btn-red" onClick={() => void read(up.file, "replace")}>Replace it</button>
+              <button type="button" className="btn btn-quiet" onClick={() => void read(up.file, "keep")}>Only read the skills</button>
+              <button type="button" className="btn btn-quiet" onClick={() => setUp({ step: "idle" })}>Cancel</button>
+            </div>
           ) : (
             <button type="button" className={`btn ${skills.length ? "btn-quiet" : "btn-red"}`} onClick={() => file.current?.click()}>
-              {up.step === "idle" ? "Choose a PDF" : "Choose another PDF"}
+              {up.step === "idle" && !stored.data ? "Choose a PDF" : "Choose another PDF"}
             </button>
           )}
         </div>
@@ -124,6 +187,7 @@ export function ResumeView({ source, health, recheck, find, onRead, skills, setS
             <Command>{`ollama pull ${ai.model}`}</Command>
           </div>
         )}
+        {stored.data && <Stored source={source} resume={stored.data} rev={rev} onChange={() => setRev(Date.now())} />}
       </section>
 
       <section className="resume-out" aria-labelledby="skills-h">

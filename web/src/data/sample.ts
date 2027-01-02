@@ -63,6 +63,10 @@ export const rankSample = (skills: string[]) =>
 const idle: SearchStatus = { stage: "idle", running: false, query: null, source: null, progress: null, closed: 0, found: 0, added: 0, read: 0, to_read: 0, ollama_stopped: false, failed_sources: [] };
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+const noResume = (): never => {
+  throw new SourceError("no_resume", "The sample data has no resume.");
+};
+
 export const sampleSource: JobSource = {
   async search(q) {
     await wait(250);
@@ -109,6 +113,11 @@ export const sampleSource: JobSource = {
   searchStatus: async () => idle,
   startSearch: async (query) => ({ ...idle, stage: "done", query, found: SAMPLE_ROWS.length }),
   cancelSearch: async () => idle,
+  resume: async () => null,
+  saveResume: async () => noResume(),
+  deleteResume: async () => {},
+  suggest: async () => noResume(),
+  acceptChanges: async () => noResume(),
   async parseResume() {
     await wait(1500);
     return { skills: SAMPLE_SKILLS, job_titles: ["Backend Engineer", "Data Analyst"], months: null, method: "ollama" };

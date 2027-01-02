@@ -1,4 +1,4 @@
-import { SourceError, type JobSource } from "../shared/types";
+import { SourceError, type JobSource, type Resume } from "../shared/types";
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   let res: Response;
@@ -18,8 +18,11 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   return body as T;
 }
 
-const send = <T,>(url: string, body: object, method = "POST") =>
-  request<T>(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+const send = <T,>(url: string, body: object, method = "POST", signal?: AbortSignal) =>
+  request<T>(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal });
+
+/** Where the main resume or a job's copy lives. Add ".pdf" for the file. */
+export const resumeUrl = (jobId: number | null) => (jobId === null ? "/resume" : `/jobs/${jobId}/resume`);
 
 export const apiSource: JobSource = {
   search(q, signal) {
@@ -44,8 +47,14 @@ export const apiSource: JobSource = {
   searchStatus: () => request("/search"),
   startSearch: (query, country, years) => send("/search", query === null ? { read_only: true } : { query, country, years: years ? Number(years) : null }),
   cancelSearch: () => send("/search/cancel", {}),
-  parseResume(file, signal) {
+  resume: async (jobId, signal) => (await request<{ resume: Resume | null }>(resumeUrl(jobId), { signal })).resume,
+  saveResume: async (jobId, blocks) => (await send<{ resume: Resume }>(resumeUrl(jobId), { blocks }, "PUT")).resume,
+  deleteResume: () => request("/resume", { method: "DELETE" }),
+  suggest: (jobId, skills, signal) => send(`${resumeUrl(jobId)}/suggest`, { skills }, "POST", signal),
+  acceptChanges: async (jobId, skills, lines) => (await send<{ resume: Resume }>(`${resumeUrl(jobId)}/changes`, { skills, lines })).resume,
+  parseResume(file, keep, signal) {
     const body = new FormData();
+    if (keep) body.set("keep", "1");
     body.set("resume", file);
     return request("/resume/parse", { method: "POST", body, signal });
   },

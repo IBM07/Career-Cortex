@@ -4,6 +4,7 @@ import { companyOf, formatDate, isThin, jobFacts, Kept, onCompanySite, OnlyFor, 
 import { SkillMark } from "../shared/skills";
 import type { JobDetail, JobSource, JobStatus } from "../shared/types";
 import { LoadError } from "./Notice";
+import { ResumeUpdate } from "./ResumeUpdate";
 import { useLoad } from "./state";
 
 const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -23,7 +24,15 @@ function Posting({ job }: { job: JobDetail }) {
   );
 }
 
-function Body({ job, onKeep, keepError }: { job: JobDetail; onKeep: (status: JobStatus | null) => void; keepError: string | null }) {
+interface Shared {
+  source: JobSource;
+  keepError: string | null;
+  /** The person confirmed these skills and has a resume copy for this job. */
+  onUpdated: (skills: string[]) => void;
+  onAddResume: () => void;
+}
+
+function Body({ job, source, onKeep, keepError, onUpdated, onAddResume }: Shared & { job: JobDetail; onKeep: (status: JobStatus | null) => void }) {
   const done = job.status === "applied" || job.closed;
   const n = job.required_skills.length ? job.skills_matched.length + job.skills_missing.length : 0;
   const url = job.apply_url && /^https?:\/\//i.test(job.apply_url) ? job.apply_url : null;
@@ -62,6 +71,7 @@ function Body({ job, onKeep, keepError }: { job: JobDetail; onKeep: (status: Job
           <ul>{job.skills_missing.map((s, i) => <li key={s}><SkillMark skill={s} have={false} index={i + job.skills_matched.length} /></li>)}</ul>
         </section>
       )}
+      <ResumeUpdate job={job} source={source} onSaved={onUpdated} onAddResume={onAddResume} />
       <section className="sheet-posting">
         <h3>The posting</h3>
         {job.description ? <Posting job={job} /> : <p className="muted">No text was saved for this job.</p>}
@@ -70,7 +80,8 @@ function Body({ job, onKeep, keepError }: { job: JobDetail; onKeep: (status: Job
   );
 }
 
-export function JobSheet({ id, skills, source, rev, onKeep, keepError, onClose }: { id: number; skills: string[]; source: JobSource; rev: number; onKeep: (id: number, status: JobStatus | null) => void; keepError: string | null; onClose: () => void }) {
+export function JobSheet({ id, skills, rev, onKeep, onClose, ...shared }: Shared & { id: number; skills: string[]; rev: number; onKeep: (id: number, status: JobStatus | null) => void; onClose: () => void }) {
+  const { source } = shared;
   const ref = useRef<HTMLDialogElement>(null);
   const job = useLoad(`${rev}|${id}|${skills.join()}`, (signal) => source.job(id, skills, signal));
   // Layout effect: the dialog must close while still in the page, or focus is not handed back to the job.
@@ -86,12 +97,12 @@ export function JobSheet({ id, skills, source, rev, onKeep, keepError, onClose }
   return (
     <dialog
       ref={ref} className="sheet" aria-labelledby={job.data ? "sheet-title" : undefined} aria-label={job.data ? undefined : "Job"}
-      onCancel={(e) => { e.preventDefault(); onClose(); }}
+      onCancel={(e) => { e.preventDefault(); if (e.target === e.currentTarget) onClose(); }}
       onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
     >
       <div className="sheet-in">
         <button type="button" className="link sheet-close" onClick={onClose}>Close</button>
-        {job.error ? <LoadError error={job.error} retry={job.retry} /> : job.data ? <Body job={job.data} onKeep={(s) => onKeep(id, s)} keepError={keepError} /> : <p className="muted" role="status">Opening the job</p>}
+        {job.error ? <LoadError error={job.error} retry={job.retry} /> : job.data ? <Body job={job.data} onKeep={(s) => onKeep(id, s)} {...shared} /> : <p className="muted" role="status">Opening the job</p>}
       </div>
     </dialog>
   );

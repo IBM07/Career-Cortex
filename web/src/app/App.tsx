@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { mergeSkills } from "../shared/skills";
 import type { Health, JobSource, JobStatus } from "../shared/types";
 import { JobSheet } from "./JobSheet";
 import { MatchesView } from "./MatchesView";
@@ -91,7 +92,7 @@ export function App({ source }: { source: JobSource }) {
       ) : (
         <MatchesView source={source} health={health.data} find={find} rev={`${rev}.${keepRev}`} onKeep={keep} keepError={keepError} query={readQuery(params, skills, country, years)} set={set} />
       )}
-      {jobId > 0 && <JobSheet key={jobId} id={jobId} skills={skills} source={source} rev={keepRev} onKeep={keep} keepError={keepError} onClose={() => { setKeepError(null); set({ job: null }); }} />}
+      {jobId > 0 && <JobSheet key={jobId} id={jobId} skills={skills} source={source} rev={keepRev} onKeep={keep} keepError={keepError} onUpdated={(added) => { setSkills(mergeSkills(skills, added)); setKeepRev((n) => n + 1); }} onAddResume={() => go(null)} onClose={() => { setKeepError(null); set({ job: null }); }} />}
     </>
   );
 }

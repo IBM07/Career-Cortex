@@ -32,6 +32,16 @@ CREATE TABLE IF NOT EXISTS jobs (
     closed_at TEXT,
     collected_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
 );
+CREATE TABLE IF NOT EXISTS resume (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    data TEXT NOT NULL,
+    file_name TEXT NOT NULL,
+    changed INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS resume_copies (
+    job_id INTEGER PRIMARY KEY REFERENCES jobs (id) ON DELETE CASCADE,
+    data TEXT NOT NULL
+);
 """
 OWN_SITE = "Company sites"
 FIELDS = ("url", "title", "description", "company", "location", "is_remote", "job_type", "seniority",
@@ -79,6 +89,7 @@ def connect():
     _create()
     conn = sqlite3.connect(config.DB_PATH, timeout=15)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys = ON")  # Removing a job removes its resume copy.
     try:
         with conn:
             yield conn
@@ -124,6 +135,33 @@ def save_job(conn, job):
         return True
     conn.execute("UPDATE jobs SET expires_at = ?, closed_at = NULL WHERE url = ?", (row["expires_at"], row["url"]))  # Sites extend closing dates and reopen jobs.
     return False
+
+
+def get_resume(conn, job_id=None):
+    """The main resume, or the copy made for a job. None if there isn't one."""
+    row = conn.execute("SELECT data, file_name, changed FROM resume").fetchone()
+    if row and job_id is not None:
+        made = conn.execute("SELECT data FROM resume_copies WHERE job_id = ?", (job_id,)).fetchone()
+        return {**json.loads(made["data"]), "file_name": row["file_name"]} if made else None
+    return {**json.loads(row["data"]), "file_name": row["file_name"], "changed": bool(row["changed"])} if row else None
+
+
+def save_resume(conn, resume, job_id=None, changed=True):
+    data = json.dumps({k: v for k, v in resume.items() if k not in ("file_name", "changed")}, ensure_ascii=False)
+    if job_id is not None:
+        conn.execute("INSERT INTO resume_copies VALUES (?, ?) ON CONFLICT (job_id) DO UPDATE SET data = excluded.data", (job_id, data))
+        return
+    conn.execute("INSERT INTO resume VALUES (1, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET data = excluded.data, file_name = excluded.file_name, changed = excluded.changed",
+                 (data, resume["file_name"], int(changed)))
+
+
+def delete_resume(conn):
+    """Delete the resume and every copy of it, and wipe what they left behind in the file."""
+    conn.execute("PRAGMA secure_delete = ON")
+    conn.execute("DELETE FROM resume_copies")
+    conn.execute("DELETE FROM resume")
+    conn.commit()
+    conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")  # Recent changes also sit in a second file.
 
 
 def remove_expired(conn):

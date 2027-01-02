@@ -71,7 +71,7 @@ function How() {
           </li>
         ))}
       </ol>
-      <p className="how-private">There's no account and no hosted version. Your resume is read on your machine and the file isn't saved. The two job sites are sent the job title, country and experience level you search for. Companies are only asked for their job lists, some of them by country.</p>
+      <p className="how-private">There's no account and no hosted version. Your resume is read and kept on your machine, it's never uploaded, and you can delete it any time. The two job sites are sent the job title, country and experience level you search for. Companies are only asked for their job lists, some of them by country.</p>
     </section>
   );
 }

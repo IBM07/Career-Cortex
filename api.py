@@ -1,19 +1,23 @@
 """The Career Cortex server: the web app and its JSON API, on this computer only."""
+import io
 import json
 import math
 import re
 import sqlite3
 
-from flask import Flask, jsonify, request, send_from_directory
+from flask import Flask, jsonify, request, send_file, send_from_directory
 from werkzeug.exceptions import RequestEntityTooLarge
 
 import config
 import db
 import llm
+import resume_pdf
+import resume_update
 from experience import fit, job_level, resume_months
 from job_search import Busy, JobSearch
 from places import COUNTRIES, open_to
-from resume_parser import extract_text_from_pdf, read_resume_with_ollama
+from resume_layout import as_text, read_resume
+from resume_parser import read_resume_with_ollama
 from skills import find_skills, score
 
 DEFAULT_PAGE_SIZE = 20
@@ -161,16 +165,25 @@ def filter_options():
 
 @app.post("/resume/parse")
 def parse_resume():
-    """Skills and job titles from an uploaded PDF. Nothing is stored."""
+    """Skills and job titles from an uploaded PDF. Its contents become the main resume, unless keep=1 asks to leave the stored one alone."""
     upload = request.files.get("resume")
     if not upload or not upload.filename:
         return error_response("no_file", "Choose a PDF to upload.", 400)
     if b"%PDF-" not in upload.stream.read(1024):
         return error_response("not_pdf", "That isn't a PDF. Export your resume as a PDF and try again.", 415)
     upload.stream.seek(0)
-    text = extract_text_from_pdf(upload.stream)
+    try:
+        resume = read_resume(upload.stream.read())
+    except ValueError as err:
+        app.logger.warning("%s", err)
+        resume = {"blocks": []}
+    text = as_text(resume["blocks"])
     if len(text) < 100:
         return error_response("no_text", "There's almost no readable text in that PDF. If it's a scan, export it from the original document instead.", 422)
+    if request.form.get("keep") != "1":
+        with db.connect() as conn:
+            conn.execute("DELETE FROM resume_copies")  # They were made from the resume that this one replaces.
+            db.save_resume(conn, {**resume, "file_name": upload.filename[:200]}, changed=False)
     result = read_resume_with_ollama(text)
     if result:
         return jsonify({**result, "method": "ollama", "months": resume_months(text)})
@@ -178,6 +191,121 @@ def parse_resume():
     if not skills:
         return error_response("no_skills", "No technical skills were found in that resume. You can type them in instead.", 422)
     return jsonify({"skills": skills, "job_titles": [], "method": "keywords", "months": resume_months(text)})
+
+
+def sent_object():
+    """The JSON object in the request. Requiring JSON keeps other websites out, as in start_search."""
+    body = request.get_json(silent=True) if request.is_json else None
+    return body if isinstance(body, dict) else {}
+
+
+def show_resume(resume):
+    _, pages = resume_pdf.make_pdf(resume)
+    return {**resume, "printed_pages": pages, "missing_letters": resume_pdf.missing_letters(resume["blocks"])}
+
+
+def no_resume():
+    return error_response("no_resume", "There's no resume stored yet. Add your PDF on the Resume page first.", 404)
+
+
+@app.get("/resume", defaults={"job_id": None})
+@app.get("/jobs/<int:job_id>/resume")
+def get_resume(job_id):
+    with db.connect() as conn:
+        resume = db.get_resume(conn, job_id)
+    return jsonify({"resume": show_resume(resume) if resume else None})
+
+
+@app.get("/resume.pdf", defaults={"job_id": None})
+@app.get("/jobs/<int:job_id>/resume.pdf")
+def download_resume(job_id):
+    with db.connect() as conn:
+        resume = db.get_resume(conn, job_id)
+        job = conn.execute("SELECT company FROM jobs WHERE id = ?", (job_id,)).fetchone()
+    if not resume:
+        return no_resume()
+    name = next((b["text"] for b in resume["blocks"] if b["kind"] == "name"), "Resume")
+    words = re.findall(r"\w+", f"{name.title()} Resume {job['company'] or '' if job else ''}")
+    return send_file(io.BytesIO(resume_pdf.make_pdf(resume)[0]), "application/pdf", as_attachment="download" in request.args, download_name=f"{'_'.join(words)[:80]}.pdf", max_age=0)
+
+
+@app.get("/resume/page-<int:number>.png", defaults={"job_id": None})
+@app.get("/jobs/<int:job_id>/resume/page-<int:number>.png")
+def resume_page(job_id, number):
+    with db.connect() as conn:
+        resume = db.get_resume(conn, job_id)
+    image = resume and resume_pdf.page_image(resume_pdf.make_pdf(resume)[0], number)
+    return send_file(io.BytesIO(image), "image/png", max_age=0) if image else no_resume()
+
+
+@app.put("/resume", defaults={"job_id": None})
+@app.put("/jobs/<int:job_id>/resume")
+def edit_resume(job_id):
+    try:
+        blocks = resume_update.clean_blocks(sent_object().get("blocks"))
+    except ValueError as err:
+        return error_response("bad_resume", str(err), 400)
+    with db.connect() as conn:
+        resume = db.get_resume(conn, job_id)
+        if not resume:
+            return no_resume()
+        resume["blocks"] = blocks
+        db.save_resume(conn, resume, job_id)
+    return jsonify({"resume": show_resume(resume)})
+
+
+@app.delete("/resume")
+def delete_resume():
+    with db.connect() as conn:
+        db.delete_resume(conn)
+    return jsonify({"resume": None})
+
+
+def sent_list(body, key):
+    items = body.get(key)
+    return [x for x in items if isinstance(x, dict)][:30] if isinstance(items, list) else []
+
+
+@app.post("/jobs/<int:job_id>/resume/suggest")
+def suggest_changes(job_id):
+    """Where each confirmed skill would go, and a line for the ones with a note. Changes nothing."""
+    asked = [(" ".join(x["skill"].split())[:60], " ".join(str(x.get("note") or "").split())[:400]) for x in sent_list(sent_object(), "skills") if isinstance(x.get("skill"), str) and x["skill"].strip()]
+    if not asked:
+        return error_response("no_skills", "Choose at least one skill that you have.", 400)
+    with db.connect() as conn:
+        resume = db.get_resume(conn, job_id) or db.get_resume(conn)
+    if not resume:
+        return no_resume()
+    blocks, items = resume["blocks"], []
+    for skill, note in asked:
+        taken = [x["line"]["id"] for x in items if x["line"] and x["line"]["action"] == "change"]
+        items.append({"skill": skill, "row": resume_update.find_row(blocks, skill), "line": resume_update.suggest_line(blocks, skill, note, taken) if note else None})
+    return jsonify({"items": items, "rows": [{"id": b["id"], "label": b.get("label") or b["text"][:40]} for b in blocks if b["kind"] == "skills"],
+                    "entries": [{"id": e["id"], "text": e["text"]} for e in resume_update.entries(blocks)]})
+
+
+@app.post("/jobs/<int:job_id>/resume/changes")
+def accept_changes(job_id):
+    """Stores what the person accepted: skills in the main resume, skills and lines in the copy for this job."""
+    body = sent_object()
+    skills = [(" ".join(x["skill"].split())[:60], x.get("row")) for x in sent_list(body, "skills") if isinstance(x.get("skill"), str) and x["skill"].strip()]
+    lines = [(x["action"], x.get("id"), " ".join(x["text"].split())[:600]) for x in sent_list(body, "lines") if x.get("action") in ("change", "add") and isinstance(x.get("text"), str) and x["text"].strip()]
+    with db.connect() as conn:
+        job = conn.execute("SELECT required_skills, status FROM jobs WHERE id = ?", (job_id,)).fetchone()
+        main = db.get_resume(conn)
+        if not job:
+            return error_response("not_found", "That job has closed or was removed.", 404)
+        if not main:
+            return no_resume()
+        try:
+            main, made = resume_update.apply(main, db.get_resume(conn, job_id), skills, lines, json.loads(job["required_skills"]))
+        except ValueError as err:
+            return error_response("bad_change", str(err), 409)
+        db.save_resume(conn, main)
+        db.save_resume(conn, made, job_id)
+        if not job["status"]:
+            db.set_status(conn, job_id, "saved")  # Otherwise the copy would go when the job closes.
+    return jsonify({"resume": show_resume(made)})
 
 
 @app.get("/search")

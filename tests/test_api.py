@@ -238,7 +238,7 @@ def test_experience_outranks_skills(client):
 def test_an_older_database_is_upgraded(tmp_path, monkeypatch):
     path = tmp_path / "old.db"
     old = db.sqlite3.connect(path)
-    old.executescript(db.SCHEMA.replace("    min_years INTEGER,\n    nationals TEXT,\n    expires_at TEXT,\n", ""))
+    old.executescript(db.SCHEMA.replace("    min_years INTEGER,\n    nationals TEXT,\n    expires_at TEXT,\n    status TEXT,\n    status_at TEXT,\n    closed_at TEXT,\n", ""))
     old.execute("INSERT INTO jobs (url, title, description, source) VALUES ('u', 'T (UAE National)', '5+ years of experience', 'S')")
     old.commit()
     old.close()
@@ -260,3 +260,38 @@ def test_expired_jobs_go_and_nationals_only_jobs_are_marked(client, monkeypatch)
     assert search.status()["closed"] == 3
     with db.connect() as conn:
         assert conn.execute("SELECT count(*) FROM jobs WHERE url IN ('open', 'old', 'none')").fetchone()[0] == 2
+
+
+def test_saved_and_applied_jobs(client):
+    first, second, third = listed(client, "sort=date")[:3]
+    put = lambda i, **kw: client.put(f"/jobs/{i}/status", **kw).status_code
+    assert [put(first, json={"status": "saved"}), put(second, json={"status": "applied"})] == [200, 200]
+    assert [put(first, json={"status": "hired"}), put(first, json={}), put(first, data="status=saved"), put(999, json={"status": "saved"})] == [400, 400, 400, 404]
+    # The list ignores search settings, so a saved job can't go missing from it.
+    page = client.get("/jobs?status=saved&country=Japan&years=0").get_json()
+    assert [j["id"] for j in page["jobs"]] == [first] and page["tracked"] == {"saved": 1, "applied": 1}
+    assert listed(client, "status=applied") == [second] and {first, second, third} <= set(listed(client))
+    assert client.get(f"/jobs/{second}").get_json()["status"] == "applied"
+    put(first, json={"status": None})
+    assert listed(client, "status=saved") == []
+
+
+def test_saved_jobs_stay_after_closing():
+    with db.connect() as conn:
+        job = dict(company="Acme", location="Dubai", source=db.OWN_SITE)
+        for url in ("keep", "applied", "drop"):
+            db.save_job(conn, {**job, "url": url, "title": url})
+        db.save_job(conn, {**job, "url": "dated", "title": "dated", "source": "Jobicy", "expires_at": "2020-01-01T00:00:00Z"})
+        ids = {r["url"]: r["id"] for r in conn.execute("SELECT id, url FROM jobs")}
+        for url, status in (("keep", "saved"), ("dated", "saved"), ("applied", "applied")):
+            db.set_status(conn, ids[url], status)
+        reposted = [{"url": "new", "title": "applied", "location": "Dubai"}]
+        assert (db.remove_expired(conn), db.remove_closed(conn, "Acme", reposted)) == (0, 1)
+        closed = lambda: {r["url"] for r in conn.execute("SELECT url FROM jobs WHERE closed_at IS NOT NULL")}
+        # The application keeps the link it was made on, and the new opening is a job of its own.
+        assert closed() == {"keep", "applied", "dated"}
+        assert db.save_job(conn, {**job, "url": "new", "title": "applied"})
+        db.remove_closed(conn, "Acme", [{"url": "keep", "title": "keep", "location": "Dubai"}, *reposted])
+        assert closed() == {"applied", "dated"}
+        db.set_status(conn, ids["dated"], None)
+        assert db.remove_expired(conn) == 1

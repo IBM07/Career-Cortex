@@ -27,12 +27,20 @@ CREATE TABLE IF NOT EXISTS jobs (
     min_years INTEGER,
     nationals TEXT,
     expires_at TEXT,
+    status TEXT,
+    status_at TEXT,
+    closed_at TEXT,
     collected_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
 );
 """
 OWN_SITE = "Company sites"
 FIELDS = ("url", "title", "description", "company", "location", "is_remote", "job_type", "seniority",
           "required_skills", "read_by", "source", "posted_at", "min_years", "nationals", "expires_at")
+
+_NOW = "strftime('%Y-%m-%dT%H:%M:%SZ', 'now')"
+# What people can search. Jobs they saved or applied to are kept after closing, but only in their own list.
+IS_OPEN = f"(closed_at IS NULL AND (expires_at IS NULL OR expires_at >= {_NOW}))"
+STATUSES = ("saved", "applied")
 
 _setup = threading.Lock()
 _checked = set()
@@ -51,7 +59,8 @@ def _create():
             conn.execute("PRAGMA journal_mode = WAL")
             conn.executescript(SCHEMA)
             have = [c[1] for c in conn.execute("PRAGMA table_info(jobs)")]
-            missing = [(name, kind) for name, kind in (("min_years", "INTEGER"), ("nationals", "TEXT"), ("expires_at", "TEXT")) if name not in have]
+            missing = [(name, kind) for name, kind in (("min_years", "INTEGER"), ("nationals", "TEXT"), ("expires_at", "TEXT"),
+                                                     ("status", "TEXT"), ("status_at", "TEXT"), ("closed_at", "TEXT")) if name not in have]
             if missing:
                 # A database from an earlier version.
                 with conn:
@@ -83,18 +92,21 @@ def save_job(conn, job):
     The same job is often on the company's own site and on a job board. Only the company's own link is kept.
 
     Employers often post one job once per country or city. Those become one row that lists every place.
+
+    A closed job that the person is keeping stays as it is. If the role is posted again, that is a new job.
     """
     copy = job.get("company") and conn.execute(
-        "SELECT id, source FROM jobs WHERE url <> ? AND source <> ? AND lower(title) = lower(?) AND lower(company) = lower(?) AND ? IN (source, ?)",
+        "SELECT id, source, status FROM jobs WHERE closed_at IS NULL AND url <> ? AND source <> ? AND lower(title) = lower(?) AND lower(company) = lower(?) AND ? IN (source, ?)",
         (job["url"], job["source"], job["title"], job["company"], OWN_SITE, job["source"])).fetchone()
     if copy:
-        if job["source"] == OWN_SITE and not conn.execute("SELECT 1 FROM jobs WHERE url = ?", (job["url"],)).fetchone():
+        # An application stays linked to the posting it was made on.
+        if job["source"] == OWN_SITE and copy["status"] != "applied" and not conn.execute("SELECT 1 FROM jobs WHERE url = ?", (job["url"],)).fetchone():
             conn.execute("UPDATE jobs SET url = ?, source = ?, location = ?, is_remote = ?, expires_at = NULL WHERE id = ?",
                          (job["url"], OWN_SITE, job.get("location"), int(bool(job.get("is_remote"))), copy["id"]))
         return False
     own = job["source"] == OWN_SITE
     twin = job.get("company") and (own or job.get("is_remote")) and conn.execute(
-        "SELECT id, location FROM jobs WHERE url <> ? AND source = ? AND is_remote = ? AND lower(title) = lower(?) AND lower(company) = lower(?)",
+        "SELECT id, location FROM jobs WHERE closed_at IS NULL AND url <> ? AND source = ? AND is_remote = ? AND lower(title) = lower(?) AND lower(company) = lower(?)",
         (job["url"], job["source"], int(bool(job.get("is_remote"))), job["title"], job["company"])).fetchone()
     if twin:
         between = "; " if own else ", "
@@ -110,27 +122,45 @@ def save_job(conn, job):
     marks = ", ".join(f":{f}" for f in FIELDS)
     if conn.execute(f"INSERT INTO jobs ({names}) VALUES ({marks}) ON CONFLICT (url) DO NOTHING", row).rowcount:
         return True
-    conn.execute("UPDATE jobs SET expires_at = ? WHERE url = ?", (row["expires_at"], row["url"]))  # Sites extend closing dates.
+    conn.execute("UPDATE jobs SET expires_at = ?, closed_at = NULL WHERE url = ?", (row["expires_at"], row["url"]))  # Sites extend closing dates and reopen jobs.
     return False
 
 
 def remove_expired(conn):
-    """Delete jobs whose closing date has passed. Returns how many."""
-    return conn.execute("DELETE FROM jobs WHERE expires_at < strftime('%Y-%m-%dT%H:%M:%SZ', 'now')").rowcount
+    """Delete jobs whose closing date has passed, and mark the saved and applied ones as closed. Returns how many were deleted."""
+    conn.execute(f"UPDATE jobs SET closed_at = {_NOW} WHERE status IS NOT NULL AND closed_at IS NULL AND NOT {IS_OPEN}")
+    return conn.execute(f"DELETE FROM jobs WHERE status IS NULL AND NOT {IS_OPEN}").rowcount
+
+
+def set_status(conn, job_id, status):
+    """Record that the person saved this job or applied to it. None forgets it. Returns False if the job is gone."""
+    if not conn.execute("SELECT 1 FROM jobs WHERE id = ?", (job_id,)).fetchone():
+        return False
+    conn.execute(f"UPDATE jobs SET status = ?, status_at = CASE WHEN ? IS NULL THEN NULL ELSE {_NOW} END WHERE id = ? AND status IS NOT ?", (status, status, job_id, status))
+    return True
 
 
 def remove_closed(conn, company, listed, country=None):
-    """Delete stored jobs that the company's own page no longer lists. `listed` is that whole page, or only its jobs in `country`. Returns how many."""
+    """Delete stored jobs that the company's own page no longer lists. `listed` is that whole page, or only its jobs in `country`.
+
+    Saved and applied jobs are marked as closed instead. Returns how many were deleted.
+    """
     urls, closed = {j["url"] for j in listed}, 0
-    for job in conn.execute("SELECT id, url, title, location FROM jobs WHERE source = ? AND company = ?", (OWN_SITE, company)).fetchall():
+    for job in conn.execute("SELECT id, url, title, location, status, closed_at FROM jobs WHERE source = ? AND company = ?", (OWN_SITE, company)).fetchall():
         where = set(find_places(job["location"]))
-        if job["url"] in urls or country and country not in where:
+        if job["url"] in urls:
+            if job["closed_at"]:
+                conn.execute("UPDATE jobs SET closed_at = NULL WHERE id = ?", (job["id"],))
+            continue
+        if job["closed_at"] and job["status"] or country and country not in where:
             continue
         # One role is often posted once per city. If another of those is still open, the job is too.
-        other = next((j for j in listed if j["title"].lower() == job["title"].lower() and where & set(find_places(j["location"]))
+        other = job["status"] != "applied" and next((j for j in listed if j["title"].lower() == job["title"].lower() and where & set(find_places(j["location"]))
                       and not conn.execute("SELECT 1 FROM jobs WHERE url = ?", (j["url"],)).fetchone()), None)
         if other:
             conn.execute("UPDATE jobs SET url = ?, location = ? WHERE id = ?", (other["url"], other["location"], job["id"]))
+        elif job["status"]:
+            conn.execute(f"UPDATE jobs SET closed_at = {_NOW} WHERE id = ?", (job["id"],))
         else:
             conn.execute("DELETE FROM jobs WHERE id = ?", (job["id"],))
             closed += 1

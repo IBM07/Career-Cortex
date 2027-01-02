@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import type { Health, JobSource } from "../shared/types";
+import type { Health, JobSource, JobStatus } from "../shared/types";
 import { JobSheet } from "./JobSheet";
 import { MatchesView } from "./MatchesView";
+import { SavedView } from "./SavedView";
 import { ResumeView } from "./ResumeView";
 import { readQuery, useLoad, useSearch, useSkills, useStored, useUrl } from "./state";
 
@@ -47,14 +48,28 @@ export function App({ source }: { source: JobSource }) {
     return () => removeEventListener("focus", retry);
   }, [retry]);
 
-  const view = params.get("view") === "matches" ? "matches" : "resume";
+  const [keepRev, setKeepRev] = useState(0);
+  const [keepError, setKeepError] = useState<string | null>(null);
+  const keep = async (id: number, status: JobStatus | null) => {
+    setKeepError(null);
+    try {
+      await source.setStatus(id, status);
+    } catch (e) {
+      setKeepError(`That wasn't saved. ${e instanceof Error ? e.message : ""}`);
+    }
+    setKeepRev((n) => n + 1);
+  };
+
+  const asked = params.get("view");
+  const view = asked === "matches" || asked === "saved" ? asked : "resume";
   const jobId = parseInt(params.get("job") ?? "", 10);
-  const go = (v: "matches" | null) => {
-    set({ view: v, job: null });
+  const go = (v: "matches" | "saved" | null) => {
+    setKeepError(null);
+    set({ view: v, job: null, page: null });
     scrollTo({ top: 0 });
   };
   useEffect(() => {
-    document.title = view === "matches" ? "Matches · Career Cortex" : "Resume · Career Cortex";
+    document.title = `${{ matches: "Matches", saved: "Saved", resume: "Resume" }[view]} · Career Cortex`;
   }, [view]);
 
   return (
@@ -65,15 +80,18 @@ export function App({ source }: { source: JobSource }) {
         <nav aria-label="Main">
           <button type="button" aria-current={view === "resume" ? "page" : undefined} onClick={() => go(null)}>Resume</button>
           <button type="button" aria-current={view === "matches" ? "page" : undefined} onClick={() => go("matches")}>Matches</button>
+          <button type="button" aria-current={view === "saved" ? "page" : undefined} onClick={() => go("saved")}>Saved</button>
         </nav>
         <Status health={health.data} offline={!!health.error} />
       </header>
       {view === "resume" ? (
         <ResumeView source={source} health={health.data} recheck={retry} find={find} onRead={(r) => { setSuggestions(r.job_titles); if (r.job_titles[0]) setTitle(r.job_titles[0]); if (r.months !== null) setYears(String(Math.min(10, Math.floor(r.months / 12)))); }} skills={skills} setSkills={setSkills} onCompare={() => go("matches")} />
+      ) : view === "saved" ? (
+        <SavedView source={source} skills={skills} rev={keepRev} params={params} set={set} onKeep={keep} keepError={keepError} onFind={() => go("matches")} />
       ) : (
-        <MatchesView source={source} health={health.data} find={find} rev={rev} query={readQuery(params, skills, country, years)} set={set} />
+        <MatchesView source={source} health={health.data} find={find} rev={`${rev}.${keepRev}`} onKeep={keep} keepError={keepError} query={readQuery(params, skills, country, years)} set={set} />
       )}
-      {jobId > 0 && <JobSheet key={jobId} id={jobId} skills={skills} source={source} onClose={() => set({ job: null })} />}
+      {jobId > 0 && <JobSheet key={jobId} id={jobId} skills={skills} source={source} rev={keepRev} onKeep={keep} keepError={keepError} onClose={() => { setKeepError(null); set({ job: null }); }} />}
     </>
   );
 }

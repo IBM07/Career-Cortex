@@ -1,4 +1,4 @@
-import type { Job } from "./types";
+import type { Job, JobStatus } from "./types";
 import { Pen } from "./Pen";
 
 const day = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", year: "numeric" });
@@ -29,6 +29,13 @@ const asks = (j: Job) => {
 export const jobFacts = (j: Job) => [place(j), asks(j), known(j.job_type)].filter((v): v is string => !!v);
 /** Jobs only some people can get, whatever their skills. */
 export const OnlyFor = ({ job }: { job: Job }) => (job.nationals ? <span className="only-for">{job.nationals} nationals only</span> : null);
+/** Whether it's saved, applied to or closed. */
+export const Kept = ({ job }: { job: Job }) => (
+  <>
+    {job.status && <span className="kept">{job.status === "saved" ? "Saved" : `Applied ${formatDate(job.status_date ?? null) ?? ""}`}</span>}
+    {job.closed && <span className="kept is-closed">Closed</span>}
+  </>
+);
 export const companyOf = (j: Job) => known(j.company) ?? "Company not listed";
 
 /** With one or two known skills, even 100% says little. */
@@ -71,7 +78,7 @@ function Skills({ job }: { job: Job }) {
   );
 }
 
-export function JobRow({ job, onOpen }: { job: Job; onOpen?: () => void }) {
+export function JobRow({ job, onOpen, onKeep }: { job: Job; onOpen?: () => void; onKeep?: (status: JobStatus | null) => void }) {
   const date = formatDate(job.posted_date);
   return (
     <article className="job-row">
@@ -82,12 +89,18 @@ export function JobRow({ job, onOpen }: { job: Job; onOpen?: () => void }) {
         </h3>
         <p className="row-meta">
           <strong>{companyOf(job)}</strong>
+          <Kept job={job} />
           <OnlyFor job={job} />
           {jobFacts(job).map((f) => <span key={f}>{f}</span>)}
         </p>
         <Skills job={job} />
       </div>
-      {date && <time className="row-date" dateTime={job.posted_date!}>{date}</time>}
+      <div className="row-side">
+        {date && <time className="row-date" dateTime={job.posted_date!}>{date}</time>}
+        {onKeep && job.status !== "applied" && (
+          <button type="button" className="link" onClick={() => onKeep(job.status ? null : "saved")}>{job.status ? "Remove" : "Save"}<span className="sr-only"> {job.title}</span></button>
+        )}
+      </div>
     </article>
   );
 }

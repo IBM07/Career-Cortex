@@ -1,0 +1,65 @@
+import { useRef } from "react";
+import { JobRow } from "../shared/JobRow";
+import type { JobSource, JobStatus } from "../shared/types";
+import { Pager } from "./MatchesView";
+import { LoadError, Notice } from "./Notice";
+import { useLoad, type Patch } from "./state";
+
+interface Props {
+  source: JobSource;
+  skills: string[];
+  /** Changes when a job is saved, applied to or removed. */
+  rev: number;
+  params: URLSearchParams;
+  set: (p: Patch, replace?: boolean) => void;
+  onKeep: (id: number, status: JobStatus | null) => void;
+  keepError: string | null;
+  onFind: () => void;
+}
+
+const LISTS: { status: JobStatus; name: string; title: string; text: string }[] = [
+  { status: "saved", name: "Saved", title: "Nothing saved yet.", text: "Choose Save next to a job in your matches, and it waits here until you're ready to apply." },
+  { status: "applied", name: "Applied", title: "No applications yet.", text: "After you apply for a job, open it here or in your matches and choose Mark as applied." },
+];
+
+export function SavedView({ source, skills, rev, params, set, onKeep, keepError, onFind }: Props) {
+  const list = LISTS.find((l) => l.status === params.get("list")) ?? LISTS[0]!;
+  const wanted = Math.max(1, parseInt(params.get("page") ?? "", 10) || 1);
+  const jobs = useLoad(`${rev} ${list.status} ${wanted} ${skills.join()}`, (signal) => source.tracked(list.status, skills, wanted, signal));
+  const top = useRef<HTMLHeadingElement>(null);
+  const page = jobs.data?.pagination;
+  const count = jobs.data?.tracked;
+  const go = (n: number) => {
+    set({ page: n > 1 ? String(n) : null });
+    top.current?.focus({ preventScroll: true });
+    scrollTo({ top: 0 });
+  };
+  return (
+    <main className="saved wrap" id="main">
+      <h1 className="d2" tabIndex={-1} ref={top}>Your jobs</h1>
+      <div className="saved-lists" role="group" aria-label="Which jobs to show">
+        {LISTS.map((l) => (
+          <button key={l.status} type="button" aria-pressed={l === list} onClick={() => set({ list: l.status === "saved" ? null : l.status, page: null })}>
+            {l.name}{count && <span> {count[l.status].toLocaleString()}</span>}
+          </button>
+        ))}
+      </div>
+      <section className="job-list" aria-label={list.name} aria-busy={jobs.loading}>
+        {keepError && <p className="progress is-bad" role="alert">{keepError}</p>}
+        {jobs.error && <LoadError error={jobs.error} retry={jobs.retry} />}
+        {jobs.data && (
+          <div className={jobs.loading ? "is-stale" : ""}>
+            {jobs.data.jobs.map((j) => <JobRow key={j.id} job={j} onOpen={() => set({ job: String(j.id) })} onKeep={(s) => { onKeep(j.id, s); top.current?.focus({ preventScroll: true }); }} />)}
+          </div>
+        )}
+        {page?.total_jobs === 0 && !jobs.loading && (
+          <Notice title={list.title} action={<button type="button" className="btn btn-quiet" onClick={onFind}>See your matches</button>}><p>{list.text}</p></Notice>
+        )}
+        {page && page.total_jobs > 0 && !jobs.data!.jobs.length && (
+          <Notice title="That page is past the end." action={<button type="button" className="btn btn-quiet" onClick={() => go(1)}>Go to page 1</button>} />
+        )}
+        {page && page.total_pages > 1 && jobs.data!.jobs.length > 0 && <Pager page={page} go={go} />}
+      </section>
+    </main>
+  );
+}

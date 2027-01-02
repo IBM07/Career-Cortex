@@ -1,5 +1,5 @@
 import { score } from "../shared/score";
-import { SourceError, type Job, type JobDetail, type JobSource, type SearchStatus } from "../shared/types";
+import { SourceError, type Job, type JobDetail, type JobSource, type JobStatus, type SearchStatus } from "../shared/types";
 
 /** Invented postings from invented companies. Used by the public demo and `npm run dev:sample`. */
 type Row = Pick<Job, "id" | "title" | "company" | "location" | "is_remote" | "job_type" | "seniority" | "required_skills" | "posted_date"> & {
@@ -47,9 +47,11 @@ export const SAMPLE_ROWS: Row[] = [
   },
 ];
 
+const kept = new Map<number, JobStatus>();
+
 const toJob = ({ description: _, ...row }: Row, skills: string[]): Job => {
   const s = score(row.required_skills, skills);
-  return { ...row, match_score_int: s.value, skills_matched: s.matched, skills_missing: s.missing, apply_url: null, source: "Sample data" };
+  return { ...row, match_score_int: s.value, skills_matched: s.matched, skills_missing: s.missing, apply_url: null, source: "Sample data", status: kept.get(row.id) ?? null, status_date: kept.has(row.id) ? "2027-01-02" : null };
 };
 
 /** Mirrors the ranking in api.py: fewer than three skills count as three. */
@@ -81,6 +83,15 @@ export const sampleSource: JobSource = {
     const row = SAMPLE_ROWS.find((r) => r.id === id);
     if (!row) throw new SourceError("not_found", "That job is no longer in the list.");
     return { ...toJob(row, skills), description: row.description };
+  },
+  async tracked(status, skills) {
+    const jobs = rankSample(skills).filter((j) => j.status === status);
+    const n = (s: JobStatus) => [...kept.values()].filter((v) => v === s).length;
+    return { jobs, tracked: { saved: n("saved"), applied: n("applied") }, pagination: { current_page: 1, total_jobs: jobs.length, total_pages: 1, has_next: false, has_prev: false } };
+  },
+  async setStatus(id, status) {
+    if (status) kept.set(id, status);
+    else kept.delete(id);
   },
   async options() {
     return {

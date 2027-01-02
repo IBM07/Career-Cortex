@@ -45,7 +45,8 @@ Himalayas and Jobicy are sent the job title, and the country and experience leve
 - **Experience comes first.** Your years of work are read from the dates in your resume, and you can change them. A job's level comes from its title and the years it asks for, because job sites often label "5+ years" jobs as junior. Jobs more than one level away, or asking for over 2 years more than you have, are hidden. Jobs at your level rank above ones a step away unless those match your skills far better.
 - **Country.** Choose where you can work from, and you only see jobs open to people there, including office jobs. Without a country, company job pages only add remote jobs.
 - **Nationals-only jobs are marked.** Roles such as "UAE nationals only" say so next to the company name. It's read from the posting, so an unusual wording can be missed.
-- **Closed jobs go.** Each search removes stored jobs that a company no longer lists, and jobs whose closing date on Himalayas or Jobicy has passed.
+- **Your own list.** Save a job, or mark it as applied, and it appears under **Saved**. Those jobs stay after they close, marked as closed.
+- **Closed jobs go.** Each search removes stored jobs, except your own list, that a company no longer lists, and jobs whose closing date on Himalayas or Jobicy has passed.
 - **Related titles count.** "AI Engineer" also finds "Machine Learning Engineer" and "Forward Deployed Engineer" on company pages. At most 5 such jobs come from one company.
 - **Related skills count.** If you know PostgreSQL, a job asking for SQL isn't a gap. The list is in `skill_implies.json`.
 

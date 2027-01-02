@@ -1,8 +1,8 @@
 import { useLayoutEffect, useMemo, useRef } from "react";
 import { CopyButton } from "../shared/CopyButton";
-import { companyOf, formatDate, isThin, jobFacts, onCompanySite, OnlyFor, Score } from "../shared/JobRow";
+import { companyOf, formatDate, isThin, jobFacts, Kept, onCompanySite, OnlyFor, Score } from "../shared/JobRow";
 import { SkillMark } from "../shared/skills";
-import type { JobDetail, JobSource } from "../shared/types";
+import type { JobDetail, JobSource, JobStatus } from "../shared/types";
 import { LoadError } from "./Notice";
 import { useLoad } from "./state";
 
@@ -23,7 +23,8 @@ function Posting({ job }: { job: JobDetail }) {
   );
 }
 
-function Body({ job }: { job: JobDetail }) {
+function Body({ job, onKeep, keepError }: { job: JobDetail; onKeep: (status: JobStatus | null) => void; keepError: string | null }) {
+  const done = job.status === "applied" || job.closed;
   const n = job.required_skills.length ? job.skills_matched.length + job.skills_missing.length : 0;
   const url = job.apply_url && /^https?:\/\//i.test(job.apply_url) ? job.apply_url : null;
   const date = formatDate(job.posted_date);
@@ -36,15 +37,19 @@ function Body({ job }: { job: JobDetail }) {
   return (
     <>
       <h2 className="sheet-title" id="sheet-title">{job.title}</h2>
-      <p className="row-meta"><strong>{companyOf(job)}</strong><OnlyFor job={job} />{jobFacts(job).map((f) => <span key={f}>{f}</span>)}{date && <span>Posted {date}</span>}<span>Found on {onCompanySite(job) ? "the company's job page" : job.source}</span></p>
+      <p className="row-meta"><strong>{companyOf(job)}</strong><Kept job={job} /><OnlyFor job={job} />{jobFacts(job).map((f) => <span key={f}>{f}</span>)}{date && <span>Posted {date}</span>}<span>Found on {onCompanySite(job) ? "the company's job page" : job.source}</span></p>
       <div className="sheet-score">
         <Score job={job} large />
         <p>{n ? <>You have <strong>{job.skills_matched.length} of the {n}</strong> {n === 1 ? "skill" : "skills"} found in this posting.{isThin(job) && " That's too few to be sure, so read it yourself."}</> : "No required skills were found in this posting, so there's nothing to score."}</p>
       </div>
       <div className="sheet-actions">
-        {url && <a className="btn btn-red" href={url} target="_blank" rel="noreferrer noopener">Apply on {onCompanySite(job) ? "the company's site" : job.source}<span className="sr-only"> (opens in a new tab)</span></a>}
+        {url && <a className={`btn ${done ? "btn-quiet" : "btn-red"}`} href={url} target="_blank" rel="noreferrer noopener">{done ? "Open the posting" : <>Apply on {onCompanySite(job) ? "the company's site" : job.source}</>}<span className="sr-only"> (opens in a new tab)</span></a>}
+        <button type="button" className="btn btn-quiet" onClick={() => onKeep(job.status === "applied" ? "saved" : "applied")}>{job.status === "applied" ? "I haven't applied" : "Mark as applied"}</button>
+        {job.status !== "applied" && <button type="button" className="btn btn-quiet" onClick={() => onKeep(job.status ? null : "saved")}>{job.status ? "Remove from saved" : "Save"}</button>}
         <CopyButton text={summary} label="Copy summary" />
       </div>
+      <p className="sheet-kept" role="status">{job.closed ? "This job has closed. It stays in your list until you remove it." : job.status === "applied" ? "In your applied list." : job.status === "saved" ? "In your saved list." : ""}</p>
+      {keepError && <p className="progress is-bad" role="alert">{keepError}</p>}
       {job.skills_matched.length > 0 && (
         <section className="sheet-skills">
           <h3>You have</h3>
@@ -65,9 +70,9 @@ function Body({ job }: { job: JobDetail }) {
   );
 }
 
-export function JobSheet({ id, skills, source, onClose }: { id: number; skills: string[]; source: JobSource; onClose: () => void }) {
+export function JobSheet({ id, skills, source, rev, onKeep, keepError, onClose }: { id: number; skills: string[]; source: JobSource; rev: number; onKeep: (id: number, status: JobStatus | null) => void; keepError: string | null; onClose: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
-  const job = useLoad(`${id}|${skills.join()}`, (signal) => source.job(id, skills, signal));
+  const job = useLoad(`${rev}|${id}|${skills.join()}`, (signal) => source.job(id, skills, signal));
   // Layout effect: the dialog must close while still in the page, or focus is not handed back to the job.
   useLayoutEffect(() => {
     const d = ref.current!;
@@ -86,7 +91,7 @@ export function JobSheet({ id, skills, source, onClose }: { id: number; skills: 
     >
       <div className="sheet-in">
         <button type="button" className="link sheet-close" onClick={onClose}>Close</button>
-        {job.error ? <LoadError error={job.error} retry={job.retry} /> : job.data ? <Body job={job.data} /> : <p className="muted" role="status">Opening the job</p>}
+        {job.error ? <LoadError error={job.error} retry={job.retry} /> : job.data ? <Body job={job.data} onKeep={(s) => onKeep(id, s)} keepError={keepError} /> : <p className="muted" role="status">Opening the job</p>}
       </div>
     </dialog>
   );

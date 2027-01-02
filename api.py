@@ -59,6 +59,7 @@ def present(job, skills):
         "level": job_level(job["title"], job["seniority"], job["min_years"]), "min_years": job["min_years"], "nationals": job["nationals"],
         "match_score_int": value, "required_skills": required, "skills_matched": matched, "skills_missing": missing,
         "apply_url": job["url"], "source": job["source"], "posted_date": job["posted_at"], "collected_date": job["collected_at"],
+        "status": job["status"], "status_date": job["status_at"], "closed": not job["open"],
     }
 
 
@@ -70,7 +71,9 @@ def like(value):
 @app.get("/jobs")
 def list_jobs():
     args = request.args
-    where, params = ["(expires_at IS NULL OR expires_at >= strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))"], []
+    # Someone's own list shows every job in it, closed or not, whatever the search settings are now.
+    mine = args.get("status") if args.get("status") in db.STATUSES else None
+    where, params = (["status = ?"], [mine]) if mine else ([db.IS_OPEN], [])
     if text := args.get("search"):
         where.append(r"(title LIKE ? ESCAPE '\' OR company LIKE ? ESCAPE '\')")
         params += [like(text)] * 2
@@ -85,13 +88,16 @@ def list_jobs():
     with db.connect() as conn:
         # Everything but the long description: scoring needs every row, and a page shows only a few.
         rows = conn.execute(
-            f"""SELECT id, title, company, location, is_remote, job_type, seniority, required_skills, url, source, posted_at, collected_at, min_years, nationals
+            f"""SELECT id, title, company, location, is_remote, job_type, seniority, required_skills, url, source, posted_at, collected_at, min_years, nationals,
+                       status, status_at, {db.IS_OPEN} AS open
                 FROM jobs WHERE {' AND '.join(where)}""", params).fetchall()
 
-    if (country := args.get("country")) in COUNTRIES:
+        counts = dict(conn.execute("SELECT status, count(*) FROM jobs WHERE status IS NOT NULL GROUP BY status").fetchall())
+
+    if not mine and (country := args.get("country")) in COUNTRIES:
         rows = [r for r in rows if open_to(r["location"], country)]
     fits, too_far = {}, 0
-    if (years := args.get("years", type=int)) is not None:
+    if not mine and (years := args.get("years", type=int)) is not None:
         fits = {r["id"]: fit(job_level(r["title"], r["seniority"], r["min_years"]), r["min_years"], years) for r in rows}
         reachable = [r for r in rows if fits[r["id"]]]
         too_far, rows = len(rows) - len(reachable), reachable
@@ -102,8 +108,10 @@ def list_jobs():
         jobs = [j for j in jobs if j["match_score_int"] >= least]
 
     jobs.sort(key=lambda j: j["posted_date"] or j["collected_date"], reverse=True)
-    sort = args.get("sort", "match_desc")
-    if sort == "company":
+    sort = args.get("sort", "recent" if mine else "match_desc")
+    if sort == "recent":
+        jobs.sort(key=lambda j: j["status_date"] or "", reverse=True)
+    elif sort == "company":
         jobs.sort(key=lambda j: (j["company"] or "\uffff").lower())
     elif sort == "match_desc":
         # Experience comes first: a job one level away needs far more matching skills to rank above one at your level.
@@ -115,6 +123,7 @@ def list_jobs():
     pages = max(1, math.ceil(len(jobs) / size))
     return jsonify({
         "hidden_by_experience": too_far,
+        "tracked": {s: counts.get(s, 0) for s in db.STATUSES},
         "jobs": jobs[(page - 1) * size: page * size],
         "pagination": {"current_page": page, "per_page": size, "total_jobs": len(jobs), "total_pages": pages,
                        "has_next": page < pages, "has_prev": page > 1},
@@ -124,10 +133,21 @@ def list_jobs():
 @app.get("/jobs/<int:job_id>")
 def get_job(job_id):
     with db.connect() as conn:
-        job = conn.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
+        job = conn.execute(f"SELECT *, {db.IS_OPEN} AS open FROM jobs WHERE id = ?", (job_id,)).fetchone()
     if not job:
         return error_response("not_found", "That job has closed or was removed.", 404)
     return jsonify({**present(job, user_skills()), "description": job["description"]})
+
+
+@app.put("/jobs/<int:job_id>/status")
+def set_status(job_id):
+    """Save a job, mark it as applied, or forget it with null. Requiring JSON keeps other websites out, as in start_search."""
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict) or body.get("status", "") not in (*db.STATUSES, None):
+        return error_response("bad_status", "A job can be saved, applied or neither.", 400)
+    with db.connect() as conn:
+        found = db.set_status(conn, job_id, body["status"])
+    return jsonify({"status": body["status"]}) if found else error_response("not_found", "That job has closed or was removed.", 404)
 
 
 @app.get("/filters/options")

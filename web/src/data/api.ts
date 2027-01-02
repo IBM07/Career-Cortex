@@ -18,8 +18,8 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   return body as T;
 }
 
-const post = <T,>(url: string, body: object) =>
-  request<T>(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+const send = <T,>(url: string, body: object, method = "POST") =>
+  request<T>(url, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
 
 export const apiSource: JobSource = {
   search(q, signal) {
@@ -36,11 +36,14 @@ export const apiSource: JobSource = {
   },
   job: (id, skills, signal) =>
     request(`/jobs/${id}?${new URLSearchParams({ skills: skills.join(",") })}`, { signal }),
+  tracked: (status, skills, page, signal) =>
+    request(`/jobs?${new URLSearchParams({ status, page: String(page), per_page: "20", skills: skills.join(",") })}`, { signal }),
+  setStatus: (id, status) => send(`/jobs/${id}/status`, { status }, "PUT"),
   options: (signal) => request("/filters/options", { signal }),
   health: (signal) => request("/health", { signal }),
   searchStatus: () => request("/search"),
-  startSearch: (query, country, years) => post("/search", query === null ? { read_only: true } : { query, country, years: years ? Number(years) : null }),
-  cancelSearch: () => post("/search/cancel", {}),
+  startSearch: (query, country, years) => send("/search", query === null ? { read_only: true } : { query, country, years: years ? Number(years) : null }),
+  cancelSearch: () => send("/search/cancel", {}),
   parseResume(file, signal) {
     const body = new FormData();
     body.set("resume", file);

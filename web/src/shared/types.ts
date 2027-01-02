@@ -10,6 +10,11 @@ export interface Job {
   min_years?: number | null;
   /** "UAE" when only UAE nationals can get the job, and so on. */
   nationals?: string | null;
+  /** What the person did with it. The date is when. */
+  status?: JobStatus | null;
+  status_date?: string | null;
+  /** No longer accepting applications. Only saved and applied jobs are kept after that. */
+  closed?: boolean;
   match_score_int: number;
   required_skills: string[];
   skills_matched: string[];
@@ -18,6 +23,8 @@ export interface Job {
   source: string;
   posted_date: string | null;
 }
+
+export type JobStatus = "saved" | "applied";
 
 export interface JobDetail extends Job {
   description: string;
@@ -43,6 +50,8 @@ export type Sort = "match_desc" | "date" | "company";
 export interface JobsPage {
   jobs: Job[];
   hidden_by_experience?: number;
+  /** How many jobs the person saved and applied to. */
+  tracked?: Record<JobStatus, number>;
   pagination: { current_page: number; total_jobs: number; total_pages: number; has_next: boolean; has_prev: boolean };
 }
 
@@ -85,6 +94,9 @@ export interface SearchStatus {
 export interface JobSource {
   search(q: JobQuery, signal?: AbortSignal): Promise<JobsPage>;
   job(id: number, skills: string[], signal?: AbortSignal): Promise<JobDetail>;
+  /** The person's own list, newest first. */
+  tracked(status: JobStatus, skills: string[], page: number, signal?: AbortSignal): Promise<JobsPage>;
+  setStatus(id: number, status: JobStatus | null): Promise<unknown>;
   options(signal?: AbortSignal): Promise<FilterOptions>;
   health(signal?: AbortSignal): Promise<Health>;
   searchStatus(): Promise<SearchStatus>;

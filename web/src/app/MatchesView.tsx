@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { JobRow } from "../shared/JobRow";
-import type { FilterOptions, Health, JobQuery, JobSource } from "../shared/types";
+import type { FilterOptions, Health, JobQuery, JobSource, JobsPage, JobStatus } from "../shared/types";
 import { FindJobs, SearchProgress } from "./FindJobs";
 import { LoadError, Notice } from "./Notice";
 import { useLoad, type Find, type Patch } from "./state";
@@ -75,17 +75,29 @@ function Filters({ q, options, set }: { q: JobQuery; options: FilterOptions | nu
   );
 }
 
+export function Pager({ page, go }: { page: JobsPage["pagination"]; go: (n: number) => void }) {
+  return (
+    <nav className="pager" aria-label="Pages">
+      <button type="button" className="btn btn-quiet" disabled={!page.has_prev} onClick={() => go(page.current_page - 1)}>Previous</button>
+      <span>Page {page.current_page} of {page.total_pages}</span>
+      <button type="button" className="btn btn-quiet" disabled={!page.has_next} onClick={() => go(page.current_page + 1)}>Next</button>
+    </nav>
+  );
+}
+
 interface Props {
   source: JobSource;
   health: Health | null;
   find: Find;
   /** Changes when a search adds jobs. */
-  rev: number;
+  rev: string;
+  onKeep: (id: number, status: JobStatus | null) => void;
+  keepError: string | null;
   query: JobQuery;
   set: (p: Patch, replace?: boolean) => void;
 }
 
-export function MatchesView({ source, health, find, rev, query, set }: Props) {
+export function MatchesView({ source, health, find, rev, onKeep, keepError, query, set }: Props) {
   const jobs = useLoad(`${rev} ${JSON.stringify(query)}`, (signal) => source.search(query, signal));
   const options = useLoad(`options ${rev}`, (signal) => source.options(signal));
   const [narrow] = useState(() => matchMedia("(max-width: 60rem)").matches);
@@ -132,13 +144,14 @@ export function MatchesView({ source, health, find, rev, query, set }: Props) {
             <button type="button" className="link" onClick={() => void find.search.start(null)}>Read with Ollama</button>
           </div>
         )}
+        {keepError && <p className="progress is-bad" role="alert">{keepError}</p>}
         {jobs.error && <LoadError error={jobs.error} retry={jobs.retry} />}
         {!jobs.data && !jobs.error && Array.from({ length: 5 }, (_, i) => (
           <div className="job-row ghost" key={i} aria-hidden="true"><i /><div><i /><i /><i /></div></div>
         ))}
         {jobs.data && (
           <div className={jobs.loading ? "is-stale" : ""}>
-            {jobs.data.jobs.map((j) => <JobRow key={j.id} job={j} onOpen={() => set({ job: String(j.id) })} />)}
+            {jobs.data.jobs.map((j) => <JobRow key={j.id} job={j} onOpen={() => set({ job: String(j.id) })} onKeep={(s) => onKeep(j.id, s)} />)}
           </div>
         )}
         {page?.total_jobs === 0 && (filtered ? (
@@ -156,11 +169,7 @@ export function MatchesView({ source, health, find, rev, query, set }: Props) {
           <Notice title="That page is past the end." action={<button type="button" className="btn btn-quiet" onClick={() => go(1)}>Go to page 1</button>} />
         )}
         {page && page.total_pages > 1 && jobs.data!.jobs.length > 0 && (
-          <nav className="pager" aria-label="Pages">
-            <button type="button" className="btn btn-quiet" disabled={!page.has_prev} onClick={() => go(page.current_page - 1)}>Previous</button>
-            <span>Page {page.current_page} of {page.total_pages}</span>
-            <button type="button" className="btn btn-quiet" disabled={!page.has_next} onClick={() => go(page.current_page + 1)}>Next</button>
-          </nav>
+          <Pager page={page} go={go} />
         )}
       </section>
     </main>

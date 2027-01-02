@@ -20,6 +20,14 @@ async function call(path, body, method) {
   return data;
 }
 
+/** Ashby and Lever keep the form on its own page, next to the description. */
+function formUrl(url) {
+  const at = new URL(url), deep = at.pathname.split("/").filter(Boolean).length === 2;
+  if (deep && at.host === "jobs.ashbyhq.com") at.pathname = at.pathname.replace(/\/?$/, "/application");
+  if (deep && /^jobs\.(?:eu\.)?lever\.co$/.test(at.host)) at.pathname = at.pathname.replace(/\/?$/, "/apply");
+  return at.href;
+}
+
 async function openJobs(ids) {
   const tabs = [];
   for (const id of ids.slice(0, MOST)) {
@@ -28,7 +36,7 @@ async function openJobs(ids) {
     // The page waits until the tab is known, so the form is recognised when it loads.
     const tab = await chrome.tabs.create({ url: "about:blank", active: tabs.length === 0 });
     await setTab(tab.id, { job: id, filled: false });
-    await chrome.tabs.update(tab.id, { url: job.apply_url });
+    await chrome.tabs.update(tab.id, { url: formUrl(job.apply_url) });
     tabs.push(tab.id);
   }
   if (tabs.length > 1) await chrome.tabGroups.update(await chrome.tabs.group({ tabIds: tabs }), { title: "Applications", color: "red" }).catch(() => {});
@@ -41,11 +49,19 @@ chrome.runtime.onMessageExternal.addListener((message, sender, reply) => {
     if (!LOCAL.test(sender.origin ?? "")) return { error: "Not allowed" };
     await chrome.storage.local.set({ app: sender.origin });
     if (message?.type === "ping") return { version: chrome.runtime.getManifest().version };
+    if (message?.type === "sites") return { sites: await allowedSites() };
+    if (message?.type === "forget" && (await allowedSites()).includes(message.site)) return { removed: await chrome.permissions.remove({ origins: [message.site] }) };
     if (message?.type === "open" && Array.isArray(message.jobs)) return { opened: await openJobs(message.jobs.filter(Number.isInteger)) };
     return { error: "Unknown request" };
   })().then(reply, (e) => reply({ error: e.message }));
   return true;
 });
+
+/** Sites the person allowed by pressing the button there. The ones in the manifest are always allowed. */
+async function allowedSites() {
+  const fixed = chrome.runtime.getManifest().host_permissions;
+  return ((await chrome.permissions.getAll()).origins ?? []).filter((o) => !fixed.includes(o));
+}
 
 const ACTIONS = {
   hello: (_m, tab) => getTab(tab.id),
@@ -55,10 +71,11 @@ const ACTIONS = {
     return got;
   },
   more: (m) => call(`/apply/answers/${encodeURIComponent(m.ticket)}`),
-  remember: async (m, tab) => call("/apply/remember", { job_id: (await getTab(tab.id))?.job ?? null, page: m.page, answers: m.answers }),
-  resume: async (_m, tab) => {
+  remember: async (m, tab) => call("/apply/remember", { job_id: (await getTab(tab.id))?.job ?? null, page: m.page, answers: m.answers, place: m.place }),
+  report: (m) => call("/apply/report", { id: m.id, report: m.report }),
+  resume: async (m, tab) => {
     const job = (await getTab(tab.id))?.job;
-    for (const path of job ? [`/jobs/${job}/resume.pdf`, "/resume.pdf"] : ["/resume.pdf"]) {
+    for (const path of job && m.copy ? [`/jobs/${job}/resume.pdf`, "/resume.pdf"] : ["/resume.pdf"]) {
       const res = await fetch((await appUrl()) + path);
       if (!res.ok) continue;
       const name = /filename\*=UTF-8''([^;]+)/.exec(res.headers.get("Content-Disposition") ?? "")?.[1];
@@ -89,13 +106,25 @@ chrome.tabs.onCreated.addListener(async (tab) => {
   if (from?.job && !await getTab(tab.id)) await setTab(tab.id, { job: from.job, filled: false });
 });
 chrome.tabs.onRemoved.addListener((id) => chrome.storage.session.remove(tabKey(id)));
-chrome.tabs.onUpdated.addListener(async (id, change) => {
-  if (change.status === "complete" && (await getTab(id))?.job) chrome.action.setBadgeText({ tabId: id, text: "Fill" }).catch(() => {});
+async function inject(tabId) {
+  const files = ["form.js", "apply.js"];
+  await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, files }).catch(() => chrome.scripting.executeScript({ target: { tabId }, files }).catch(() => {}));
+}
+chrome.tabs.onUpdated.addListener(async (id, change, tab) => {
+  if (change.status !== "complete") return;
+  const known = await getTab(id);
+  if (!known?.job && !known?.filled) return;
+  const site = siteOf(tab.url);
+  // On a site that was allowed once, later pages need no click.
+  if (site && await chrome.permissions.contains({ origins: [site] })) await inject(id);
+  else if (known.job) chrome.action.setBadgeText({ tabId: id, text: "Fill" }).catch(() => {});
 });
 
-// On any other page, the form is read only after this button is pressed.
+const siteOf = (url) => /^https:\/\/[^/:]+/.test(url ?? "") ? `${/^https:\/\/[^/:]+/.exec(url)[0]}/*` : null;
+// On any other site, the form is read only after this button is pressed. Chrome then asks once whether to allow that site.
 chrome.action.onClicked.addListener(async (tab) => {
-  const files = ["form.js", "apply.js"];
-  await chrome.scripting.executeScript({ target: { tabId: tab.id, allFrames: true }, files }).catch(() => chrome.scripting.executeScript({ target: { tabId: tab.id }, files }).catch(() => {}));
+  const site = siteOf(tab.url);
+  if (site) await chrome.permissions.request({ origins: [site] }).catch(() => false); // This page works either way. Without it, the next page needs another press.
+  await inject(tab.id);
   chrome.tabs.sendMessage(tab.id, { type: "start" }).catch(() => {});
 });

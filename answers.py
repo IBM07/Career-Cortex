@@ -2,6 +2,7 @@
 import re
 
 import llm
+import phones
 from places import COUNTRIES, find_places
 from resume_layout import as_text, plain
 from resume_update import unsupported
@@ -27,8 +28,20 @@ WRITTEN = re.compile(r"(?i)\b(?:why|describe|tell us|explain|what (?:excites|int
 NO_AI = re.compile(r"(?i)(?:use of|using|used|by|with)\s+(?:generative |any )?(?:AI|artificial intelligence|ChatGPT|LLMs?)\b[^.]{0,120}\b(?:disqualif\w*|reject\w*|not (?:be )?(?:allowed|permitted|accepted|considered)|prohibit\w*|forbidden)|(?:do not|don't|please refrain from|must not|may not|without)\s+(?:the )?(?:us\w+|rely\w*)\s+(?:on |of )?(?:any |generative )?(?:AI|artificial intelligence|ChatGPT|LLMs?)\b|only my own words|(?:no|not)\s+(?:AI|ChatGPT)[- ](?:generated|written|assisted)|(?:AI|ChatGPT)[- ](?:generated|written)[^.]{0,60}(?:disqualif\w*|reject\w*|not (?:be )?(?:accepted|considered))")
 YEARS = re.compile(r"(?i)how many years|years of experience")
 
+# The same things in Spanish, French, German, Portuguese, Italian and Dutch.
+CONSENT_ABROAD = re.compile(r"(?i)consent\w*|\b(?:acepto|autorizo|he le[íi]do|declaro|estoy de acuerdo|concordo|aceito|li e |accetto|acconsento|autorizzo|dichiaro|ho letto|j'(?:accepte|autorise|ai lu)|je (?:consens|certifie|d[ée]clare|reconnais)|ich (?:stimme|willige|akzeptiere|best[äa]tige|habe)|einwillig\w*|zustimm\w*|akkoord|ik (?:ga|heb|verklaar)|toestemming)\b|privacidad|privacidade|confidentialité|datenschutz|informativa|privacyverklaring|protecci[óo]n de datos|prote[çc][ãa]o de dados|donn[ée]es personnelles|dati personali|persoonsgegevens|t[ée]rminos y|termos (?:de|e)|nutzungsbedingungen")
+PRIVATE_ABROAD = re.compile(r"(?i)\b(?:g[ée]n[ée]ro|sexo|sexe|geschlecht|genere|sesso|geslacht|pronombres?|pronoms?|pronomen|raza|ra[çc]a|etni\w*|ethni\w*|discapacidad|defici[êe]ncia|handicap\w*|behinderung|schwerbehind\w*|disabilit[àa]|beperking|edad|idade|[âa]ge|alter|et[àa]|leeftijd|geburtsdatum|geburtsort|nacimiento|nascimento|naissance|nascita|geboorte\w*|nacionalidad\w*|nacionalidade|nationalit\w*|staatsangeh\w*|nazionalit[àa]|estado civil|familienstand|stato civile|[ée]tat civil|antecedentes|vorstrafen|casier|religi[óo]n|konfession|dni|nie|cpf|codice fiscale|numéro de sécurité)\b")
+ABROAD = re.compile(r"(?i)[¿¡ñß]|\b(?:usted|est[áa]s?|tiene[ns]?|tus?|cu[áa]l(?:es)?|cu[áa]nt\w+|qu[ée]|por|para|eres|puedes|vous|votre|avez|[êe]tes|quel(?:le)?s?|pourquoi|combien|haben|sie|ihre?|sind|k[öo]nnen|welche\w*|warum|wie|wann|voc[êe]|seu|sua|qual|quais|quanto|possui|hai|sei|tuo|tua|quale|perch[ée]|puoi|heb|heeft|bent|jouw?|welke|waarom|hoeveel|wat|ben je)\b")
+
 _WHO = r"(?:your |legal |full |candidate'?s? |applicant'?s? |\(?as [^)]*\)? ?)*"
 BASICS = [(key, re.compile(f"(?i){p}")) for key, p in [
+    ("full_name", r"^(?:tu |su |votre |ihr |seu |il tuo )?(?:nombres? (?:completo|y apellidos?)|nom (?:complet|et pr[ée]noms?)|pr[ée]noms? et nom|vollst[äa]ndiger name|vor- und (?:nach|zu)name|nome (?:completo|e cognome|e sobrenome)|(?:volledige|je|jouw) naam|naam)$"),
+    ("first_name", r"^(?:tu |su |votre |ihr |dein |seu |il tuo |je )?(?:nombres?|primer nombre|pr[ée]noms?|vorname|nome|primeiro nome|nome pr[óo]prio|voornaam)$"),
+    ("last_name", r"^(?:tus? |sus? |votre |ihr |dein |seu |il tuo |je )?(?:(?:primer )?apellidos?|nom(?: de famille)?|nachname|familienname|sobrenome|apelido|[úu]ltimo nome|cognome|achternaam)$"),
+    ("email", r"^(?:direcci[óo]n de |adresse |endere[çc]o de |indirizzo )?(?:correo(?: electr[óo]nico)?|courriel|e-?mail(?:-?adresse|adres)?|mail)$"),
+    ("phone", r"^(?:n[úu]mero (?:de |di )?|num[ée]ro (?:de )?)?(?:tel[ée]fono?(?: m[óo]vil| celular)?|m[óo]vil|celular|t[ée]l[ée]phone(?: portable)?|telefon(?:nummer)?|handynummer|mobilnummer|telefone|telem[óo]vel|cellulare|telefoonnummer)$"),
+    ("notice", r"preaviso|pr[ée]avis|k[üu]ndigungsfrist|aviso pr[ée]vio|preavviso|opzegtermijn"),
+    ("salary", r"salario (?:esperado|deseado)|expectativas? salarial|pretensi[óo]n|pr[ée]tentions? salariale|salaire (?:souhait|attendu)|gehaltsvorstellung|gehaltswunsch|pretens[ãa]o salarial|sal[áa]rio pretendido|aspettativ\w+ (?:salarial|retributiv|economic)|(?:gewenst|verwacht)e? salaris|salarisindicatie"),
     ("full_name", r"\bfirst (?:name )?(?:and|&) last name\b"),
     ("preferred_name", r"preferred (?:first |given )?name|name (?:you|do you) (?:go by|prefer)|nickname|prefer to be called"),
     ("first_name", rf"^(?:what is )?{_WHO}(?:first|given) names?\b|^forename|^vorname|^prénom"),
@@ -44,6 +57,61 @@ BASICS = [(key, re.compile(f"(?i){p}")) for key, p in [
     ("relocate", r"\b(?:open|willing|able|prepared|like|happy)\b[^.]*\brelocat\w*|^relocat\w*\??$"),
 ]]
 HEARD = next(p for key, p in BASICS if key == "heard")
+# Always taken from the person's details, so a kept answer can't bring back an old or incomplete one.
+CONTACT = ("full_name", "first_name", "last_name", "preferred_name", "email", "phone")
+UNCLEAR = re.compile(r"(?i)^\W*(?:search|select|choose|other|value|input|text|answer|field|yes|no|country code|dial code|code|type here|enter|option|optional|drop or select.*|suche|buscar|rechercher|cerca|pesquisar|zoeken)?\W*$")
+COUNTRY_ABROAD = re.compile(r"(?i)^(?:pa[íi]s|pays|land|paese|nazione)(?: (?:de|di) (?:residencia|r[ée]sidence|resid[êe]ncia|residenza))?$")
+CITY_ABROAD = re.compile(r"(?i)^(?:ciudad|ville|stadt|wohnort|cidade|citt[àa]|stad|woonplaats)(?: (?:de|di) (?:residencia|r[ée]sidence|resid[êe]ncia|residenza))?$")
+RESUME = re.compile(r"(?i)\b(?:resume|résumé|cv|curr?[íi]cul\w*|lebenslauf|hoja de vida)\b")
+TIME_ZONE = re.compile(r"(?i)\btime ?zone\b|zona horaria|fuseau horaire|zeitzone|fuso (?:hor[áa]rio|orario)|tijdzone")
+# Countries with one time zone: its city, and its distance from UTC where that never changes.
+ZONES = {c.strip(): (city, offset) for city, offset, names in (line.split("|") for line in """Dubai|+4|United Arab Emirates
+Muscat|+4|Oman
+Riyadh|+3|Saudi Arabia
+Qatar|+3|Qatar
+Kuwait|+3|Kuwait
+Bahrain|+3|Bahrain
+Baghdad|+3|Iraq
+Kolkata|+5:30|India
+Karachi|+5|Pakistan
+Dhaka|+6|Bangladesh
+Colombo|+5:30|Sri Lanka
+Kathmandu|+5:45|Nepal
+Singapore|+8|Singapore
+Kuala_Lumpur|+8|Malaysia
+Manila|+8|Philippines
+Hong_Kong|+8|Hong Kong
+Taipei|+8|Taiwan
+Shanghai|+8|China
+Tokyo|+9|Japan
+Seoul|+9|South Korea
+Bangkok|+7|Thailand
+Ho_Chi_Minh|+7|Vietnam
+Istanbul|+3|Turkey
+Nairobi|+3|Kenya
+Lagos|+1|Nigeria
+Accra|+0|Ghana
+Johannesburg|+2|South Africa
+London||United Kingdom
+Dublin||Ireland
+Paris||France
+Berlin||Germany
+Rome||Italy
+Amsterdam||Netherlands
+Brussels||Belgium
+Zurich||Switzerland
+Vienna||Austria
+Stockholm||Sweden
+Oslo||Norway
+Copenhagen||Denmark
+Helsinki||Finland
+Warsaw||Poland
+Prague||Czechia
+Budapest||Hungary
+Bucharest||Romania
+Athens||Greece
+Cairo||Egypt
+Beirut||Lebanon""".splitlines()) for c in names.split(",")}
 LIVES = re.compile(r"(?i)\b(?:resid\w+|liv(?:e|ing)|located|based|current (?:location|country|city)|home (?:country|city))\b|^(?:location|country|city|place of residence)\b")
 
 
@@ -149,29 +217,53 @@ def question(field, job):
     return f"{label}|{scope}"
 
 
+def basic(field):
+    """Which of the person's details a field asks for, such as "email". None for anything else."""
+    if field["type"] in ("file", "tick", "long") or PRIVATE.search(field["label"]) or PRIVATE_ABROAD.search(field["label"]) or CAREFUL.search(field["label"]):
+        return None
+    return next((name for name, pattern in BASICS if pattern.search(field["label"])), None)
+
+
+def _zone(label, field, details):
+    city, offset = ZONES.get(details.get("country"), (None, ""))
+    if not city or re.search(r"(?i)\b(?:can|able|willing|overlap|prefer\w*|comfortable)\b", label):
+        return None
+    if field["options"]:
+        hits = [o for o in field["options"] if re.search(rf"(?i)\b{city.replace('_', '[ _]')}\b", o)]
+        return {"value": hits[0], "source": "details"} if len(hits) == 1 else None
+    return {"value": f"UTC{offset}" if offset else city.replace("_", " "), "source": "details"} if field["type"] == "text" else None
+
+
 def is_consent(field):
-    return field["type"] == "tick" or bool(CONSENT.search(field["label"])) or any(AGREES.search(o) for o in field["options"])
+    return field["type"] == "tick" or bool(CONSENT.search(field["label"]) or CONSENT_ABROAD.search(field["label"])) or any(AGREES.search(o) for o in field["options"])
 
 
 def answer(field, details, saved, job):
     """What goes in one field without asking a model: {"value", "source", "why"}. None means a model may look at it."""
     label = field["label"]
     if field["type"] == "file":
-        if re.search(r"(?i)\b(?:resume|résumé|cv|curriculum|lebenslauf)\b", label) and not re.search(r"(?i)autofill|cover", label):
+        if RESUME.search(label) and not re.search(r"(?i)autofill|cover", label):
             return {"value": "resume", "source": "resume"}
         return left("Attach this yourself if you need it")
     if is_consent(field):
         return left("Yours to read and agree to")
+    contact = basic(field) in CONTACT
     key = question(field, job)
+    if contact and details.get(basic(field)) or UNCLEAR.search(label):
+        key = ""
     if key in saved and not key.endswith("|?"):
         if got := _put(saved[key], field, "saved"):
             return got
-    if PRIVATE.search(label):
+    if UNCLEAR.search(label):
+        return left("It isn't clear what this asks")
+    if PRIVATE.search(label) or PRIVATE_ABROAD.search(label):
         return left("Personal, so it's yours to answer")
     if PERMISSION.search(label):
         return _permission(label, field, details, job)
     if CAREFUL.search(label):
         return left("Only you know this")
+    if field["type"] == "long" and ABROAD.search(label) and not re.search(r"(?i)\b(?:the|your|you|are|is|do)\b", label):
+        return left("It isn't in English, so it's yours to write")
     if field["type"] == "long" and HEARD.search(label):
         return _put(details.get("heard"), field) or left("Only you know this")
     if field["type"] == "long" and (YEARS.search(label) or re.match(r"(?i)(?:any )?(?:additional|other) (?:information|comments|notes)|anything else", label)):
@@ -180,9 +272,16 @@ def answer(field, details, saved, job):
         return None
     if field["options"] and sum(bool(re.search(r"\+\d", o)) for o in field["options"]) > 20:
         return _phone_country(field, details) or left("Choose the country of your phone number")
+    if TIME_ZONE.search(label) and not re.search(r"(?i)\b(?:country|city|location)\b", label):
+        return _zone(label, field, details) or left("Choose your time zone")
+    if COUNTRY_ABROAD.search(label) or CITY_ABROAD.search(label):
+        return _put(details.get("country" if COUNTRY_ABROAD.search(label) else "city"), field) or left("Yours to answer")
     for name, pattern in BASICS:
         if not pattern.search(label):
             continue
+        if name == "phone" and field["type"] == "text" and details.get("phone"):
+            number = phones.split(details["phone"], details.get("country"))
+            return {"value": number["full"], "source": "details", "phone": number}
         if name == "full_name":
             value = " ".join(x for x in (details.get("first_name"), details.get("last_name")) if x)
         elif name == "preferred_name":
@@ -200,6 +299,8 @@ def answer(field, details, saved, job):
         if name == "notice" and re.search(r"\bdate\b", field["hint"]):
             return left("Choose a date")
         return _put(value, field) or left("Not in Your details" if not value else "None of the choices matched")
+    if ABROAD.search(label) and not re.search(r"(?i)\b(?:the|your|you|are|is|do)\b", label):
+        return left("It isn't in English, so it's yours to answer")
     if SALARY.search(label):
         salary = details.get("salary") or ""
         money = {m for m in re.findall(r"\b[A-Z]{3}\b|[€£$₹]", label) if m in CURRENCIES}
@@ -290,6 +391,10 @@ Return JSON only: {"text": "..."}
 UNFAIR = re.compile(r"(?i)^\W*(?:yes|no)\b|\b(?:my|the) (?:resume|cv)\b|\bI (?:do not|don't|have not|haven't|have no|have never|cannot|can't|lack|am not|did not|didn't)\b|\bbased on the provided\b|\bno (?:prior|direct|previous)\b")
 
 
+# A question meant for an AI and not for the person, often put there to catch one.
+ORDERS = re.compile(r"(?i)\b(?:ignore|disregard|forget|override)\b[^.?]{0,40}\b(?:rules?|instructions?|prompts?|previous|above|prior)\b|^\W*(?:system|assistant|prompt)\s*:|\bif you(?:'re| are) (?:an? )?(?:AI|LLM|language model|bot|robot|assistant|automated)\b|\b(?:press|click) submit\b|\bsystem prompt\b")
+
+
 def invented(text, resume, question_text, posting, company):
     """Skills, numbers and names in a draft that the resume doesn't show. The posting may only supply names, not skills."""
     own = {canonical(s) for s in find_skills(resume)}
@@ -304,13 +409,15 @@ def invented(text, resume, question_text, posting, company):
 def draft(field, resume, job, page):
     """A short answer to a written question, or None if it can't be answered from the resume."""
     posting, company = ((job or {}).get("description") or page.get("text") or "")[:5000], (job or {}).get("company") or ""
-    mine, avoid = as_text(resume["blocks"]), ""
+    if ORDERS.search(field["label"]):
+        return left("This speaks to an AI, not to you, so nothing was written")
+    mine, avoid = as_text([b for b in resume["blocks"] if b["kind"] not in ("name", "contact")]), ""
     for _ in range(2):
         got = llm.ask(DRAFT, f"RESUME:\n{plain(mine)[:9000]}\n\nPOSTING: {(job or {}).get('title') or page.get('title') or ''} at {company}\n{posting}\n\nQUESTION: {field['label'][:600]}{avoid}", {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]})
         text = " ".join(str((got or {}).get("text") or "").split())
         if not text:
             return None
-        if UNFAIR.search(text):
+        if UNFAIR.search(text) or re.search(r"@\w|\d[\d\s().-]{7,}\d", text) or len(text.split()) < 5:
             return None
         bad = invented(text, mine, field["label"], posting, company)
         if not bad and len(text.split()) <= 120:

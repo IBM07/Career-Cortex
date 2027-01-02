@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { mergeSkills } from "../shared/skills";
-import type { Health, JobSource, JobStatus } from "../shared/types";
+import type { Health, JobSource, JobStatus, ResumeRead } from "../shared/types";
 import { JobSheet } from "./JobSheet";
 import { MatchesView } from "./MatchesView";
 import { SavedView } from "./SavedView";
@@ -43,6 +43,27 @@ export function App({ source }: { source: JobSource }) {
     saveYears(y);
     set({ page: null }, true);
   };
+  // Skills are kept in each browser. One that hasn't seen the newest resume starts from what was read there.
+  const [readStamp, setReadStamp] = useStored("career-cortex.read", "");
+  const took = useRef(false);
+  const onRead = (r: ResumeRead) => {
+    took.current = true;
+    setReadStamp(r.stamp);
+    setSuggestions(r.job_titles);
+    if (r.job_titles[0]) setTitle(r.job_titles[0]);
+    if (r.months !== null) setYears(String(Math.min(10, Math.floor(r.months / 12))));
+  };
+  const lastRead = useLoad("read", (signal) => source.lastRead(signal)).data;
+  useEffect(() => {
+    if (!lastRead || took.current || lastRead.stamp === readStamp) return;
+    took.current = true;
+    setReadStamp(lastRead.stamp);
+    if (skills.length) return;
+    setSkills(lastRead.skills);
+    setSuggestions(lastRead.job_titles);
+    if (!title && lastRead.job_titles[0]) setTitle(lastRead.job_titles[0]);
+    if (!years && lastRead.months !== null) saveYears(String(Math.min(10, Math.floor(lastRead.months / 12))));
+  });
   const find = { search, title, setTitle, suggestions, country, setCountry, countries: options.data?.countries ?? [], years, setYears };
   useEffect(() => {
     addEventListener("focus", retry);
@@ -86,7 +107,7 @@ export function App({ source }: { source: JobSource }) {
         <Status health={health.data} offline={!!health.error} />
       </header>
       {view === "resume" ? (
-        <ResumeView source={source} health={health.data} recheck={retry} find={find} onRead={(r) => { setSuggestions(r.job_titles); if (r.job_titles[0]) setTitle(r.job_titles[0]); if (r.months !== null) setYears(String(Math.min(10, Math.floor(r.months / 12)))); }} skills={skills} setSkills={setSkills} onCompare={() => go("matches")} />
+        <ResumeView source={source} health={health.data} recheck={retry} find={find} onRead={onRead} skills={skills} setSkills={setSkills} onCompare={() => go("matches")} />
       ) : view === "saved" ? (
         <SavedView source={source} skills={skills} rev={keepRev} params={params} set={set} onKeep={keep} keepError={keepError} onFind={() => go("matches")} onSetUp={() => { go(null); setTimeout(() => document.getElementById("apply-h")?.scrollIntoView(), 600); }} />
       ) : (

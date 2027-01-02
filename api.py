@@ -1,6 +1,7 @@
 """The Career Cortex server: the web app and its JSON API, on this computer only."""
 import io
 import json
+import logging
 import math
 import re
 import sqlite3
@@ -14,6 +15,7 @@ import answers
 import config
 import db
 import llm
+import reports
 import resume_pdf
 import resume_update
 from experience import fit, job_level, resume_months
@@ -187,13 +189,22 @@ def parse_resume():
         with db.connect() as conn:
             conn.execute("DELETE FROM resume_copies")  # They were made from the resume that this one replaces.
             db.save_resume(conn, {**resume, "file_name": upload.filename[:200]}, changed=False)
-    result = read_resume_with_ollama(text)
-    if result:
-        return jsonify({**result, "method": "ollama", "months": resume_months(text)})
-    skills = find_skills(text)
-    if not skills:
+    result, method = read_resume_with_ollama(text), "ollama"
+    if not result:
+        result, method = {"skills": find_skills(text), "job_titles": []}, "keywords"
+    if not result["skills"]:
         return error_response("no_skills", "No technical skills were found in that resume. You can type them in instead.", 422)
-    return jsonify({"skills": skills, "job_titles": [], "method": "keywords", "months": resume_months(text)})
+    read = {**result, "months": resume_months(text), "stamp": uuid.uuid4().hex}
+    with db.connect() as conn:
+        db.save_read(conn, read)
+    return jsonify({**read, "method": method})
+
+
+@app.get("/resume/read")
+def last_read():
+    """What the last resume showed, for a browser that hasn't seen it yet."""
+    with db.connect() as conn:
+        return jsonify({"read": db.get_read(conn)})
 
 
 def sent_object():
@@ -261,6 +272,7 @@ def edit_resume(job_id):
 def delete_resume():
     with db.connect() as conn:
         db.delete_resume(conn)
+    reports.delete_all()
     return jsonify({"resume": None})
 
 
@@ -351,6 +363,12 @@ thinking = {}  # Ticket: what the model has answered so far, for forms that are 
 one_at_a_time = threading.Lock()
 
 
+def page_host(body):
+    page = body.get("page")
+    found = re.match(r"https?://([\w.-]+)", str(page.get("url") or "")) if isinstance(page, dict) else None
+    return found[1].lower() if found else ""
+
+
 def find_job(conn, body):
     """The stored job that a form belongs to: by id, or by the address of the page."""
     job_id, url = body.get("job_id"), str((body.get("page") or {}).get("url") or "") if isinstance(body.get("page"), dict) else ""
@@ -372,6 +390,9 @@ def form_answers():
         saved = {r["question"]: r["value"] for r in conn.execute("SELECT question, value FROM saved_answers")}
         main = db.get_resume(conn)
         made = db.get_resume(conn, job["id"]) if job else None
+        host = page_host(body)
+        places = [{"selector": r["question"].split("|", 2)[2], "label": r["label"], "value": r["value"]}
+                  for r in conn.execute("SELECT question, label, value FROM saved_answers WHERE substr(question, 1, ?) = ?", (len(host) + 7, f"place|{host}|"))] if host else []
     if details is None:
         return error_response("no_details", "Save Your details on the Resume page of Career Cortex first.", 404)
     done, rest, banned = answers.plan(fields, details, saved, job, page)
@@ -394,7 +415,7 @@ def form_answers():
             finally:
                 state["finished"] = True
         threading.Thread(target=work, daemon=True).start()
-    return jsonify({"ticket": ticket if rest else None, "answers": done, "pending": [f["key"] for f in rest], "no_ai": banned,
+    return jsonify({"ticket": ticket if rest else None, "answers": done, "pending": [f["key"] for f in rest], "no_ai": banned, "places": places,
                     "job": {"id": job["id"], "title": job["title"], "company": job["company"]} if job else None,
                     "resume": {"url": f"/jobs/{job['id']}/resume.pdf" if made else "/resume.pdf", "made_for_job": bool(made)} if resume else None})
 
@@ -410,19 +431,52 @@ def more_answers(ticket):
 
 @app.post("/apply/remember")
 def remember_answers():
-    """Keeps answers that the person chose to keep. Ones that depend on an unknown company or country are skipped."""
-    body, kept = sent_object(), 0
+    """Keeps answers that the person chose to keep: in their details if they belong there, or else with the question.
+
+    Skipped: consent, contact details, unclear names, and answers that depend on a company or country the app doesn't know."""
+    body, kept, moved = sent_object(), 0, 0
     with db.connect() as conn:
-        job = find_job(conn, body)
+        job, details = find_job(conn, body), db.get_details(conn) or {"work_countries": []}
+        place, host = body.get("place"), page_host(body)
+        if host and isinstance(place, dict) and all(isinstance(place.get(k), str) and place[k].strip() for k in ("selector", "label", "value")):
+            if not answers.CONSENT.search(place["label"]):
+                db.save_answer(conn, f"place|{host}|{place['selector'][:1000]}", place["label"].strip()[:300], place["value"].strip()[:3000])
+                kept += 1
         for item in sent_list(body, "answers"):
             fields, value = answers.clean_fields([item]), item.get("value")
             if not fields or not isinstance(value, str) or not value.strip() or answers.is_consent(fields[0]) or fields[0]["type"] == "file":
+                continue
+            name = answers.basic(fields[0])
+            if name in answers.CONTACT or answers.UNCLEAR.search(fields[0]["label"]):
+                continue
+            if name in answers.DETAILS and name != "relocate" and not fields[0]["options"] and not details.get(name):
+                details[name] = " ".join(value.split())[:300]
+                moved += 1
+                kept += 1
                 continue
             question = answers.question(fields[0], job)
             if not question.endswith("|?"):
                 db.save_answer(conn, question, fields[0]["label"][:300], value.strip()[:3000])
                 kept += 1
-    return jsonify({"kept": kept})
+        if moved:
+            db.save_details(conn, details)
+    return jsonify({"kept": kept, "in_details": moved})
+
+
+@app.post("/apply/report")
+def form_report():
+    """How a form was read and filled in, without the answers. It stays in the data folder."""
+    body = sent_object()
+    name, report = str(body.get("id") or ""), body.get("report")
+    if not re.fullmatch(r"[a-z0-9]{8,40}", name) or not isinstance(report, dict):
+        return error_response("bad_report", "That report can't be read.", 400)
+    with db.connect() as conn:
+        words = reports.private_words(db.get_details(conn), [r[0] for r in conn.execute("SELECT value FROM saved_answers")], db.get_resume(conn))
+    reports.save(name, report, words)
+    fields = [f for f in report.get("fields") or [] if isinstance(f, dict)]
+    app.logger.info("Form on %s: %s. %d fields, %d filled in, %d to check, %d left", reports.clean(str(report.get("host")), words)[:100], reports.clean(str(report.get("status")), words)[:80],
+                    len(fields), *(sum(f.get("state") == s for f in fields) for s in ("filled", "check", "left")))
+    return jsonify({"ok": True})
 
 
 @app.get("/search")
@@ -474,5 +528,8 @@ def health():
 
 
 if __name__ == "__main__":
+    app.logger.setLevel(logging.INFO)
+    logging.getLogger("werkzeug").setLevel(logging.INFO)
+    reports.write_log(app.logger, logging.getLogger("werkzeug"))
     print(f"Career Cortex is running at http://127.0.0.1:{config.PORT}")
     app.run(host="127.0.0.1", port=config.PORT)

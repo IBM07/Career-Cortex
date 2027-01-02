@@ -3,10 +3,11 @@ import { useCallback, useEffect, useState } from "react";
 const ID = "jpjdfjloppboaclmaepfpndeogibklli"; // Set by the key in extension/manifest.json.
 export const MOST_AT_ONCE = 10;
 
-type Runtime = { sendMessage(id: string, message: object, reply: (r?: { version?: string; opened?: number; error?: string }) => void): void; lastError?: unknown };
+type Reply = { version?: string; opened?: number; error?: string; sites?: string[]; removed?: boolean };
+type Runtime = { sendMessage(id: string, message: object, reply: (r?: Reply) => void): void; lastError?: unknown };
 
 function send(message: object) {
-  return new Promise<{ version?: string; opened?: number; error?: string } | null>((done) => {
+  return new Promise<Reply | null>((done) => {
     const runtime = (window as { chrome?: { runtime?: Runtime } }).chrome?.runtime;
     if (!runtime?.sendMessage) return done(null);
     try {
@@ -23,6 +24,10 @@ export async function fillApplications(jobs: number[]) {
   if (!reply) return "The extension didn't answer. Reload this page and try again.";
   return reply.error ?? (reply.opened ? null : "None of those jobs could be opened.");
 }
+
+/** Sites where the person let the extension work, as Chrome writes them, such as "https://jobs.example.com/*". */
+export const allowedSites = async () => (await send({ type: "sites" }))?.sites ?? [];
+export const forgetSite = (site: string) => send({ type: "forget", site });
 
 /** Whether the extension is in this browser. Null while that isn't known yet. */
 export function useExtension() {

@@ -1,4 +1,4 @@
-import { SourceError, type JobSource, type Resume } from "../shared/types";
+import { SourceError, type JobSource, type Resume, type ResumeRead } from "../shared/types";
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
   let res: Response;
@@ -56,6 +56,7 @@ export const apiSource: JobSource = {
   deleteAnswer: (id) => request(`/answers/${id}`, { method: "DELETE" }),
   suggest: (jobId, skills, signal) => send(`${resumeUrl(jobId)}/suggest`, { skills }, "POST", signal),
   acceptChanges: async (jobId, skills, lines) => (await send<{ resume: Resume }>(`${resumeUrl(jobId)}/changes`, { skills, lines })).resume,
+  lastRead: async (signal) => (await request<{ read: ResumeRead | null }>("/resume/read", { signal })).read,
   parseResume(file, keep, signal) {
     const body = new FormData();
     if (keep) body.set("keep", "1");

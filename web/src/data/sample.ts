@@ -122,8 +122,9 @@ export const sampleSource: JobSource = {
   deleteAnswer: async () => {},
   suggest: async () => noResume(),
   acceptChanges: async () => noResume(),
+  lastRead: async () => null,
   async parseResume() {
     await wait(1500);
-    return { skills: SAMPLE_SKILLS, job_titles: ["Backend Engineer", "Data Analyst"], months: null, method: "ollama" };
+    return { skills: SAMPLE_SKILLS, job_titles: ["Backend Engineer", "Data Analyst"], months: null, method: "ollama", stamp: "sample" };
   },
 };

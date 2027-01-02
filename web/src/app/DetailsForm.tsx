@@ -1,6 +1,6 @@
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import type { Details, DetailsPage, JobSource, TextDetail } from "../shared/types";
-import { useExtension } from "./extension";
+import { allowedSites, forgetSite, useExtension } from "./extension";
 import { Lines } from "./ResumeEditor";
 import { useLoad } from "./state";
 
@@ -14,12 +14,40 @@ const FIELDS: { key: TextDetail; name: string; auto?: string; hint?: string }[] 
   { key: "heard", name: "How you usually find jobs", hint: "Such as LinkedIn" },
 ];
 
+function Sites() {
+  const [sites, setSites] = useState<string[]>([]);
+  const load = useCallback(() => void allowedSites().then(setSites), []);
+  useEffect(() => {
+    load();
+    addEventListener("focus", load);
+    return () => removeEventListener("focus", load);
+  }, [load]);
+  if (!sites.length) return null;
+  return (
+    <details className="update-preview">
+      <summary>Sites you allowed ({sites.length})</summary>
+      <ul className="sites">
+        {sites.map((s) => {
+          const name = s.replace(/^https:\/\/|\/\*$/g, "");
+          return <li key={s}>{name} <button type="button" className="link" onClick={() => void forgetSite(s).then(load)}>Remove<span className="sr-only"> {name}</span></button></li>;
+        })}
+      </ul>
+    </details>
+  );
+}
+
 function Setup() {
   const there = useExtension();
   if (there === null) return null;
   return (
     <div className="stored-check">
-      {there ? <p><strong>The extension is connected.</strong> Go to Saved, tick the jobs you want and choose Fill in applications.</p> : (
+      {there ? (
+        <>
+          <p><strong>The extension is connected.</strong> Go to Saved, tick the jobs you want and choose Fill in applications.</p>
+          <p>On a job site it doesn't know, press its icon next to the address bar. Chrome asks once whether to allow that site.</p>
+          <Sites />
+        </>
+      ) : (
         <>
           <p><strong>Add the extension to Chrome once.</strong> It fills in forms, and you check them and press Submit yourself.</p>
           <ol className="steps">
@@ -29,6 +57,7 @@ function Setup() {
           </ol>
         </>
       )}
+      <p>To help find problems, a report of each form is kept in the <code className="mono">data/forms</code> folder on this computer. It has the questions, not your answers.</p>
       <p>Some job sites upload your resume as soon as it's attached, before you press Submit.</p>
     </div>
   );

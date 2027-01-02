@@ -66,7 +66,11 @@ export interface Health {
   ollama: { ok: boolean; model: string; model_ready: boolean };
 }
 
+/** What the last resume showed. The stamp changes with every read. */
+export type ResumeRead = Pick<ParsedResume, "skills" | "job_titles" | "months" | "stamp">;
+
 export interface ParsedResume {
+  stamp: string;
   skills: string[];
   job_titles: string[];
   method: "ollama" | "keywords";
@@ -154,6 +158,8 @@ export interface JobSource {
   startSearch(query: string | null, country: string, years: string): Promise<SearchStatus>;
   cancelSearch(): Promise<SearchStatus>;
   /** Reads a PDF and keeps it as the main resume. With `keep`, the stored resume stays as it is. */
+  /** What was last read, for a browser that hasn't seen it. Null if there is nothing. */
+  lastRead(signal?: AbortSignal): Promise<ResumeRead | null>;
   parseResume(file: File, keep: boolean, signal?: AbortSignal): Promise<ParsedResume>;
   /** The main resume, or with a job id the copy made for that job. */
   resume(jobId: number | null, signal?: AbortSignal): Promise<Resume | null>;

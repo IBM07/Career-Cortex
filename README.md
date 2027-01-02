@@ -61,15 +61,17 @@ An optional extension fills in application forms. **It never submits.** You chec
 
 1. Open `chrome://extensions`, turn on **Developer mode**, choose **Load unpacked** and pick the `extension` folder. It also works in Edge.
 2. In Career Cortex, open **Resume** and fill in **Your details**.
-3. Under **Saved**, tick up to 10 jobs and choose **Fill in applications**. Each opens in its own tab.
+3. Under **Saved**, tick up to 10 jobs, or use **Select all**, and choose **Fill in applications**. Each opens in its own tab.
 
 A panel on each form lists what was filled in, what AI wrote or chose, and what's left for you. Your resume is attached: the copy for that job if you made one. When a form's confirmation page appears, the job is marked as applied.
 
 - **It doesn't guess.** Work permission comes from the countries you list. Questions about gender, health, past employers or agreements are left for you, and so is anything not in your details. Other fields can still be wrong, so read the form before you send it.
 - **Written answers are drafts.** Ollama writes them from your resume. If a company says it doesn't accept AI answers, nothing is drafted. Unusual wording can be missed.
-- **Keep an answer.** Choose **Remember my answers** in the panel, and the next form that asks the same question is filled in.
-- **Where it works.** Greenhouse, Lever, Ashby and SmartRecruiters forms by itself. On any other form, press the extension's icon. It may not manage every form.
+- **Keep an answer.** Choose **Remember my answers** in the panel, and the next form that asks the same question is filled in. If a field isn't listed, choose **Add a field** and click it on the page.
+- **Move the panel.** Drag it by its top bar if it covers a button.
+- **Where it works.** Greenhouse, Lever, Ashby and SmartRecruiters forms by itself. On any other site, press the extension's icon on the form. Chrome asks once whether to allow that site, and after that it works there by itself. You can remove sites under **Apply faster**. It may not manage every form.
 - **Where your details go.** They stay on your computer until they're put in a form. Some job sites upload your resume as soon as it's attached, before you submit.
+- **Reports.** To find out why a form wasn't filled in well, a report of each one is kept in `data/forms`. It has the questions and how the page is built, not your answers. Look through it before you share it. The app's log is in `data/app.log`. Both are deleted with **Delete my resume and details**.
 
 ## Where jobs come from
 

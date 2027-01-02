@@ -48,6 +48,10 @@ CREATE TABLE IF NOT EXISTS saved_answers (
     label TEXT NOT NULL,
     value TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS resume_read (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    data TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS resume_copies (
     job_id INTEGER PRIMARY KEY REFERENCES jobs (id) ON DELETE CASCADE,
     data TEXT NOT NULL
@@ -179,11 +183,22 @@ def save_answer(conn, question, label, value):
     conn.execute("INSERT INTO saved_answers (question, label, value) VALUES (?, ?, ?) ON CONFLICT (question) DO UPDATE SET label = excluded.label, value = excluded.value", (question, label, value))
 
 
+def save_read(conn, read):
+    """What was read from the resume: skills, job titles and months of work. Every browser starts from it."""
+    conn.execute("INSERT INTO resume_read VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET data = excluded.data", (json.dumps(read, ensure_ascii=False),))
+
+
+def get_read(conn):
+    row = conn.execute("SELECT data FROM resume_read").fetchone()
+    return json.loads(row["data"]) if row else None
+
+
 def delete_resume(conn):
     """Delete the resume, its copies, the person's details and answers, and wipe what they left behind in the file."""
     conn.execute("PRAGMA secure_delete = ON")
     conn.execute("DELETE FROM resume_copies")
     conn.execute("DELETE FROM resume")
+    conn.execute("DELETE FROM resume_read")
     conn.execute("DELETE FROM details")
     conn.execute("DELETE FROM saved_answers")
     conn.commit()

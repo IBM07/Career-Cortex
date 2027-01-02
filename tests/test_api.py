@@ -123,13 +123,15 @@ def test_other_host_names_are_refused(client):
 
 def test_resume_with_ollama(client, model):
     model.answer = json.dumps({"skills": ["Python", "python", 3], "job_titles": ["Backend Engineer"]})
-    assert upload(client, make_pdf(LONG)).get_json() == {"skills": ["Python", "Docker"], "job_titles": ["Backend Engineer"], "method": "ollama", "months": None}
+    got = upload(client, make_pdf(LONG)).get_json()
+    assert got.pop("stamp") and got == {"skills": ["Python", "Docker"], "job_titles": ["Backend Engineer"], "method": "ollama", "months": None}
 
 
 @pytest.mark.parametrize("answer", ["not json", "[]", '{"skills": null}', '{"skills": "Python"}', '{"skills": [], "job_titles": 5}'])
 def test_resume_falls_back_when_the_model_is_no_use(client, model, answer):
     model.answer = answer
-    assert upload(client, make_pdf(LONG)).get_json() == {"skills": ["Python", "Docker"], "job_titles": [], "method": "keywords", "months": None}
+    got = upload(client, make_pdf(LONG)).get_json()
+    assert got.pop("stamp") and got == {"skills": ["Python", "Docker"], "job_titles": [], "method": "keywords", "months": None}
 
 
 def test_bad_uploads(client):

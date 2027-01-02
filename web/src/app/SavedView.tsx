@@ -45,6 +45,9 @@ export function SavedView({ source, skills, rev, params, set, onKeep, keepError,
     if (problem) setFilling(problem);
     else setPicked([]);
   };
+  const open = (jobs.data?.jobs ?? []).filter((j) => !j.closed).map((j) => j.id);
+  const all = open.slice(0, MOST_AT_ONCE);
+  const allTicked = all.length > 0 && all.every((id) => picked.includes(id));
   const canFill = list.status === "saved" && !!jobs.data?.jobs.some((j) => !j.closed);
   const page = jobs.data?.pagination;
   const count = jobs.data?.tracked;
@@ -68,8 +71,11 @@ export function SavedView({ source, skills, rev, params, set, onKeep, keepError,
           <div className="fill-bar">
             {extension ? (
               <>
-                <p role="status">{picked.length ? `${picked.length} ${picked.length === 1 ? "job" : "jobs"} ticked${picked.length === MOST_AT_ONCE ? ", the most at once" : ""}.` : "Tick jobs to have their application forms filled in. You check each one and press Submit."}</p>
-                <button type="button" className="btn btn-red" disabled={!picked.length} onClick={fillIn}>Fill in applications</button>
+                <p role="status">{picked.length === MOST_AT_ONCE && open.length > MOST_AT_ONCE ? `${MOST_AT_ONCE} jobs ticked, the most at once. Do the others after these.` : picked.length ? `${picked.length} ${picked.length === 1 ? "job" : "jobs"} ticked.` : "Tick jobs to have their application forms filled in. You check each one and press Submit."}</p>
+                <div className="fill-do">
+                  <button type="button" className="btn btn-quiet" onClick={() => setPicked(allTicked ? [] : all)}>{allTicked ? "Clear all" : "Select all"}</button>
+                  <button type="button" className="btn btn-red" disabled={!picked.length} onClick={fillIn}>Fill in applications</button>
+                </div>
               </>
             ) : <p>Application forms can be filled in for you. <button type="button" className="link" onClick={onSetUp}>Set it up on the Resume page</button></p>}
           </div>
